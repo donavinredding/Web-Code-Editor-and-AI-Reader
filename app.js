@@ -19,6 +19,9 @@ const S = {
   session: null,   
 };
 
+// Global Lock to prevent overlapping saves
+let isDeploying = false;
+
 const $ = (id) => document.getElementById(id);
 const show = (el) => el.removeAttribute("hidden");
 const hide = (el) => el.setAttribute("hidden", "");
@@ -29,7 +32,6 @@ const toast = (msg, type = "", persistent = false) => {
   const t = $("toast");
   clearTimeout(toastTimeout);
   
-  // Build the content (with spinner if loading)
   t.innerHTML = type === "loading" 
     ? `<div class="spinner"></div> <span>${msg}</span>` 
     : msg;
@@ -194,6 +196,11 @@ function setLocked(v) {
   if (S.session) S.session.setReadOnly(v || S.session.mode === "ro");
 }
 
+function setDeploying(state) {
+  isDeploying = state;
+  document.querySelectorAll("button").forEach(b => b.disabled = state);
+}
+
 function route() {
   if (!S.token) { show($("view-signin")); hide($("view-projects")); hide($("view-editor")); return; }
   const hash = location.hash;
@@ -273,9 +280,11 @@ function renderProjects() {
 }
 
 async function deleteProject(id) {
+  if (isDeploying) return toast("Please wait for the current deployment to finish.", "err");
   const p = S.manifest.projects.find(x => x.id === id);
   if (!p) return;
   
+  setDeploying(true);
   toast("Deleting project...", "loading", true);
   try {
     const changes = [];
@@ -299,15 +308,19 @@ async function deleteProject(id) {
 
     await commitFiles(changes, `Delete project ${id}`);
     S.manifest = newManifest;
-    toast("Project deleted. Deploying...", "loading", true);
+    
+    toast("Building on GitHub Pages...", "loading", true);
     await showProjects();
-    pollPages();
+    await pollPages();
   } catch (e) {
     toast("Delete failed: " + e.message, "err");
+  } finally {
+    setDeploying(false);
   }
 }
 
 async function newProject() {
+  if (isDeploying) return toast("Please wait for the current deployment to finish.", "err");
   const name = prompt("Project name:");
   if (!name) return;
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -338,6 +351,7 @@ async function newProject() {
     projects: [...(S.manifest?.projects || []), { id, name, folder, entry: "HTML/index.html", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }],
   };
   
+  setDeploying(true);
   toast("Creating project...", "loading", true);
   try {
     await commitFiles([
@@ -348,11 +362,14 @@ async function newProject() {
       { path: `${folder}/source.txt`, content: source },
       { path: "manifest.json", content: JSON.stringify(newManifest, null, 2) },
     ], `Create project ${id}`);
+    
     toast("Building on GitHub Pages...", "loading", true);
-    pollPages();
     await showProjects();
+    await pollPages();
   } catch (e) {
     toast("Create failed: " + e.message, "err");
+  } finally {
+    setDeploying(false);
   }
 }
 
@@ -413,6 +430,7 @@ function closeEditor() {
 }
 
 async function migrateProject() {
+    if (isDeploying) return toast("Please wait for the current deployment to finish.", "err");
     if (!S.project || !S.session) return;
     const html = S.session.getContent("index.html");
     if (!html) return toast("index.html not found", "err");
@@ -430,6 +448,7 @@ async function migrateProject() {
 }
 
 async function saveProject() {
+  if (isDeploying) return toast("Please wait for the current deployment to finish.", "err");
   if (isLocked()) return toast("Locked", "err");
   if (!S.project || !S.session) return;
   const id = S.project.id;
@@ -455,21 +474,20 @@ async function saveProject() {
   changes.push({ path: `${folder}/meta.json`, content: JSON.stringify(meta, null, 2) });
   changes.push({ path: "manifest.json", content: JSON.stringify(newManifest, null, 2) });
   
+  setDeploying(true);
   toast("Saving to GitHub...", "loading", true);
-  const btns = document.querySelectorAll("button");
-  btns.forEach(b => b.disabled = true);
   
   try {
     await commitFiles(changes, `Update ${id}: ${changed.map(c => c.path).join(", ")}`);
     S.session.markSaved();
     S.manifest = newManifest;
     
-    toast("Building on GitHub Pages (waiting for site to update)...", "loading", true);
-    pollPages();
+    toast("Building on GitHub Pages...", "loading", true);
+    await pollPages();
   } catch (e) {
     toast("Save failed: " + e.message, "err");
   } finally {
-    btns.forEach(b => b.disabled = false);
+    setDeploying(false);
   }
 }
 
