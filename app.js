@@ -32,6 +32,20 @@ const toast = (msg, type = "") => {
 };
 const showErr = (msg) => { const e = $("signin-error"); e.textContent = msg; show(e); };
 
+// --- Modal Logic ---
+let confirmCallback = null;
+function openConfirm(text, callback) {
+  $("confirm-modal-text").textContent = text;
+  confirmCallback = callback;
+  show($("confirm-modal"));
+}
+$("btn-confirm-cancel").onclick = () => { hide($("confirm-modal")); confirmCallback = null; };
+$("btn-confirm-ok").onclick = () => { 
+  hide($("confirm-modal")); 
+  if (confirmCallback) confirmCallback();
+  confirmCallback = null;
+};
+
 function showDeployBanner() { const b = $("deploy-banner"); if (b) b.style.display = "block"; }
 function hideDeployBanner() { const b = $("deploy-banner"); if (b) b.style.display = "none"; }
 
@@ -218,6 +232,7 @@ function renderProjects() {
         <button data-act="preview">Live Preview</button>
         <button data-act="copy-src">Copy source URL</button>
         <button data-act="copy-ai">Copy AI instructions</button>
+        <button data-act="delete" class="danger">Delete</button>
       </div>
     </div>
   `).join("");
@@ -242,7 +257,50 @@ function renderProjects() {
         toast("URLs copied", "ok");
       }
     };
+    card.querySelector('[data-act=delete]').onclick = () => {
+      openConfirm(`Are you sure you want to delete "${p.name}"? All files will be permanently removed from GitHub.`, () => deleteProject(id));
+    };
   });
+}
+
+async function deleteProject(id) {
+  const p = S.manifest.projects.find(x => x.id === id);
+  if (!p) return;
+  
+  showDeployBanner();
+  try {
+    const changes = [];
+    
+    // Fetch meta.json to get all files inside the project so we can delete them
+    const metaFile = await getFile(`projects/${id}/meta.json`);
+    if (metaFile) {
+      const meta = JSON.parse(metaFile.content);
+      for (const f of meta.files) {
+        changes.push({ path: `projects/${id}/${f.path}`, content: null });
+      }
+    }
+    
+    // Delete the meta and source files
+    changes.push({ path: `projects/${id}/meta.json`, content: null });
+    changes.push({ path: `projects/${id}/source.txt`, content: null });
+    
+    // Update manifest
+    const newManifest = {
+      ...S.manifest,
+      updatedAt: new Date().toISOString(),
+      projects: S.manifest.projects.filter(x => x.id !== id)
+    };
+    changes.push({ path: "manifest.json", content: JSON.stringify(newManifest, null, 2) });
+
+    await commitFiles(changes, `Delete project ${id}`);
+    S.manifest = newManifest;
+    toast("Project deleted.", "ok");
+    await showProjects();
+  } catch (e) {
+    toast("Delete failed: " + e.message, "err");
+  } finally {
+    hideDeployBanner();
+  }
 }
 
 async function newProject() {
