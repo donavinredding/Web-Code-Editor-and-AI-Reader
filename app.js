@@ -22,17 +22,28 @@ const S = {
 const $ = (id) => document.getElementById(id);
 const show = (el) => el.removeAttribute("hidden");
 const hide = (el) => el.setAttribute("hidden", "");
-const toast = (msg, type = "") => {
+
+// Upgraded Toast System
+let toastTimeout;
+const toast = (msg, type = "", persistent = false) => {
   const t = $("toast");
-  t.textContent = msg;
+  clearTimeout(toastTimeout);
+  
+  // Build the content (with spinner if loading)
+  t.innerHTML = type === "loading" 
+    ? `<div class="spinner"></div> <span>${msg}</span>` 
+    : msg;
+    
   t.className = "toast " + type;
   show(t);
-  clearTimeout(t._t);
-  t._t = setTimeout(() => hide(t), 3000);
+  
+  if (!persistent) {
+    toastTimeout = setTimeout(() => hide(t), 4000);
+  }
 };
 const showErr = (msg) => { const e = $("signin-error"); e.textContent = msg; show(e); };
 
-// --- Modal Logic ---
+// Modal Logic
 let confirmCallback = null;
 function openConfirm(text, callback) {
   $("confirm-modal-text").textContent = text;
@@ -45,9 +56,6 @@ $("btn-confirm-ok").onclick = () => {
   if (confirmCallback) confirmCallback();
   confirmCallback = null;
 };
-
-function showDeployBanner() { const b = $("deploy-banner"); if (b) b.style.display = "block"; }
-function hideDeployBanner() { const b = $("deploy-banner"); if (b) b.style.display = "none"; }
 
 async function gh(path, opts = {}) {
   const res = await fetch(`https://api.github.com${path}`, {
@@ -238,6 +246,7 @@ function renderProjects() {
   `).join("");
   list.querySelectorAll(".card").forEach(card => {
     const id = card.dataset.id;
+    const p = S.manifest.projects.find(x => x.id === id);
     card.querySelector('[data-act=edit]').onclick = () => location.hash = `#/p/${id}`;
     card.querySelector('[data-act=preview]').onclick = () => window.open(`${PAGES_BASE}/projects/${id}/?v=${Date.now()}`, "_blank");
     card.querySelector('[data-act=copy-src]').onclick = () => {
@@ -267,11 +276,9 @@ async function deleteProject(id) {
   const p = S.manifest.projects.find(x => x.id === id);
   if (!p) return;
   
-  showDeployBanner();
+  toast("Deleting project...", "loading", true);
   try {
     const changes = [];
-    
-    // Fetch meta.json to get all files inside the project so we can delete them
     const metaFile = await getFile(`projects/${id}/meta.json`);
     if (metaFile) {
       const meta = JSON.parse(metaFile.content);
@@ -280,11 +287,9 @@ async function deleteProject(id) {
       }
     }
     
-    // Delete the meta and source files
     changes.push({ path: `projects/${id}/meta.json`, content: null });
     changes.push({ path: `projects/${id}/source.txt`, content: null });
     
-    // Update manifest
     const newManifest = {
       ...S.manifest,
       updatedAt: new Date().toISOString(),
@@ -294,12 +299,11 @@ async function deleteProject(id) {
 
     await commitFiles(changes, `Delete project ${id}`);
     S.manifest = newManifest;
-    toast("Project deleted.", "ok");
+    toast("Project deleted. Deploying...", "loading", true);
     await showProjects();
+    pollPages();
   } catch (e) {
     toast("Delete failed: " + e.message, "err");
-  } finally {
-    hideDeployBanner();
   }
 }
 
@@ -334,8 +338,8 @@ async function newProject() {
     projects: [...(S.manifest?.projects || []), { id, name, folder, entry: "HTML/index.html", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }],
   };
   
+  toast("Creating project...", "loading", true);
   try {
-    showDeployBanner();
     await commitFiles([
       { path: `${folder}/meta.json`, content: JSON.stringify(meta, null, 2) },
       { path: `${folder}/HTML/index.html`, content: html },
@@ -344,12 +348,11 @@ async function newProject() {
       { path: `${folder}/source.txt`, content: source },
       { path: "manifest.json", content: JSON.stringify(newManifest, null, 2) },
     ], `Create project ${id}`);
-    toast("Created. Deploying…", "ok");
-    pollPages(id);
+    toast("Building on GitHub Pages...", "loading", true);
+    pollPages();
     await showProjects();
   } catch (e) {
     toast("Create failed: " + e.message, "err");
-    hideDeployBanner();
   }
 }
 
@@ -433,6 +436,7 @@ async function saveProject() {
   const folder = `projects/${id}`;
   const changed = S.session.getChangedFiles();
   if (!changed.length) return toast("Nothing to save");
+  
   const fileList = S.session.getFileList();
   const meta = {
     version: 1, id, name: S.project.name, entry: S.project.entry,
@@ -451,37 +455,41 @@ async function saveProject() {
   changes.push({ path: `${folder}/meta.json`, content: JSON.stringify(meta, null, 2) });
   changes.push({ path: "manifest.json", content: JSON.stringify(newManifest, null, 2) });
   
+  toast("Saving to GitHub...", "loading", true);
   const btns = document.querySelectorAll("button");
   btns.forEach(b => b.disabled = true);
+  
   try {
-    showDeployBanner();
     await commitFiles(changes, `Update ${id}: ${changed.map(c => c.path).join(", ")}`);
     S.session.markSaved();
     S.manifest = newManifest;
-    toast("Saved.", "ok");
-    pollPages(id);
+    
+    toast("Building on GitHub Pages (waiting for site to update)...", "loading", true);
+    pollPages();
   } catch (e) {
     toast("Save failed: " + e.message, "err");
-    hideDeployBanner();
   } finally {
     btns.forEach(b => b.disabled = false);
   }
 }
 
-async function pollPages(id) {
+async function pollPages() {
   try {
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 20; i++) { // up to 100 seconds
       const b = await gh(`/repos/${REPO}/pages/builds/latest`).catch(() => null);
+      
       if (b?.status === "built") { 
-        hideDeployBanner();
-        toast("Deploy successful!", "ok"); 
+        toast("✅ Website updated successfully!", "ok"); 
         return; 
+      } else if (b?.status === "errored") {
+        toast("❌ Deploy failed. Check GitHub Actions.", "err");
+        return;
       }
       await new Promise(r => setTimeout(r, 5000));
     }
-    hideDeployBanner();
+    toast("Deploy still in progress (taking longer than usual)...", "ok");
   } catch {
-    hideDeployBanner();
+    toast("Could not verify deploy status.", "err");
   }
 }
 

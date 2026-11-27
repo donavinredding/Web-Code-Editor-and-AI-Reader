@@ -124,10 +124,13 @@ body.read-mode .edit-only { display: none !important; }
 .diff .del{color:var(--danger)}
 .diff .hdr{color:var(--accent);margin-top:6px}
 
-/* Toast */
-.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--bg3);color:var(--fg);padding:10px 16px;border-radius:6px;box-shadow:0 4px 20px rgba(0,0,0,.5);z-index:100;max-width:90%;font-size:14px}
-.toast.ok{border-left:3px solid var(--ok)}
-.toast.err{border-left:3px solid var(--danger)}
+/* Toast & Persistent Loading State */
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--bg3);color:var(--fg);padding:12px 20px;border-radius:8px;box-shadow:0 4px 20px rgba(0,0,0,.6);z-index:9999;max-width:90%;font-size:14px;display:flex;align-items:center;gap:10px;font-weight:500;}
+.toast.ok{border-left:4px solid var(--ok)}
+.toast.err{border-left:4px solid var(--danger)}
+.toast.loading{border-left:4px solid var(--accent)}
+.spinner { width: 16px; height: 16px; border: 2px solid var(--bg); border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 
 /* Lock */
 body.locked .toolbar,
