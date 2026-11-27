@@ -327,7 +327,7 @@ async function openProject(id) {
       onModeChange: (mode) => { 
         const btn = $("btn-mode");
         if (mode === "ro") {
-          btn.textContent = "👁️ Read-Only";
+          btn.textContent = "👁 Read-Only";
           btn.className = "mode-read";
           document.body.classList.add("read-mode");
         } else {
