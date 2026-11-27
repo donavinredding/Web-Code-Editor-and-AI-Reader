@@ -39,7 +39,8 @@ button {
     border: 1px solid var(--border);
     border-radius: 6px;
     padding: 7px 12px;
-    cursor: pointer
+    cursor: pointer;
+    white-space: nowrap
 }
 
 button:hover {
@@ -109,7 +110,8 @@ textarea:focus {
     flex: 1;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap
+    white-space: nowrap;
+    font-size: 15px
 }
 
 .bar-actions {
@@ -144,6 +146,13 @@ textarea:focus {
     font-size: 22px;
     letter-spacing: 2px;
     color: var(--ok)
+}
+
+/* Desktop Only top format button */
+@media(min-width: 768px) {
+    #btn-format-top {
+        display: block !important;
+    }
 }
 
 /* Sign in */
@@ -298,6 +307,16 @@ textarea:focus {
         width: 220px;
         box-shadow: 2px 0 20px rgba(0, 0, 0, .5)
     }
+
+    .editor-bar .title {
+        font-size: 14px;
+        margin-right: 4px;
+    }
+
+    .editor-bar button {
+        padding: 6px 8px;
+        font-size: 13px;
+    }
 }
 
 /* Toolbar */
@@ -451,7 +470,8 @@ body.locked #btn-patch,
 body.locked #btn-mode,
 body.locked #btn-signout,
 body.locked #btn-new-project,
-body.locked #btn-quick-preview {
+body.locked #btn-quick-preview,
+body.locked #btn-format-top {
     display: none !important
 }
 

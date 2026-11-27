@@ -32,14 +32,8 @@ const toast = (msg, type = "") => {
 };
 const showErr = (msg) => { const e = $("signin-error"); e.textContent = msg; show(e); };
 
-function showDeployBanner() {
-  const b = $("deploy-banner");
-  if (b) { b.style.display = "block"; }
-}
-function hideDeployBanner() {
-  const b = $("deploy-banner");
-  if (b) { b.style.display = "none"; }
-}
+function showDeployBanner() { const b = $("deploy-banner"); if (b) b.style.display = "block"; }
+function hideDeployBanner() { const b = $("deploy-banner"); if (b) b.style.display = "none"; }
 
 async function gh(path, opts = {}) {
   const res = await fetch(`https://api.github.com${path}`, {
@@ -221,7 +215,7 @@ function renderProjects() {
       <div class="muted small">${p.id}</div>
       <div class="actions">
         <button data-act="edit">Edit</button>
-        <button data-act="preview">Preview</button>
+        <button data-act="preview">Live Preview</button>
         <button data-act="copy-src">Copy source URL</button>
         <button data-act="copy-ai">Copy AI instructions</button>
       </div>
@@ -229,7 +223,6 @@ function renderProjects() {
   `).join("");
   list.querySelectorAll(".card").forEach(card => {
     const id = card.dataset.id;
-    const p = S.manifest.projects.find(x => x.id === id);
     card.querySelector('[data-act=edit]').onclick = () => location.hash = `#/p/${id}`;
     card.querySelector('[data-act=preview]').onclick = () => window.open(`${PAGES_BASE}/projects/${id}/?v=${Date.now()}`, "_blank");
     card.querySelector('[data-act=copy-src]').onclick = () => {
@@ -258,33 +251,38 @@ async function newProject() {
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   const id = `${slug}-${Math.random().toString(36).slice(2, 6)}`;
   const folder = `projects/${id}`;
+  
   const meta = {
-    version: 1, id, name, entry: "index.html",
+    version: 1, id, name, entry: "HTML/index.html",
     files: [
-      { path: "index.html", type: "html" },
-      { path: "css/style.css", type: "css" },
-      { path: "js/app.js", type: "js" },
+      { path: "HTML/index.html", type: "html" },
+      { path: "CSS/style.css", type: "css" },
+      { path: "JS/app.js", type: "js" },
     ],
   };
-  const html = `<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<link rel="stylesheet" href="css/style.css">\n</head>\n<body>\n<h1>${escapeHtml(name)}</h1>\n<script src="js/app.js"><\/script>\n</body>\n</html>\n`;
+  
+  const html = `<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<link rel="stylesheet" href="../CSS/style.css">\n</head>\n<body>\n<h1>${escapeHtml(name)}</h1>\n<script src="../JS/app.js"><\/script>\n</body>\n</html>\n`;
   const css = `body{font-family:system-ui;background:#111;color:#eee;padding:2rem}\n`;
   const js = `console.log("${escapeHtml(name)} ready");\n`;
-  const source = buildSource({ name, id, entry: "index.html" }, meta.files.map(f => ({
+  
+  const source = buildSource({ name, id, entry: "HTML/index.html" }, meta.files.map(f => ({
     path: f.path,
-    content: f.path === "index.html" ? html : f.path === "css/style.css" ? css : js,
+    content: f.path === "HTML/index.html" ? html : f.path === "CSS/style.css" ? css : js,
   })));
+  
   const newManifest = {
     version: 1,
     updatedAt: new Date().toISOString(),
-    projects: [...(S.manifest?.projects || []), { id, name, folder, entry: "index.html", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }],
+    projects: [...(S.manifest?.projects || []), { id, name, folder, entry: "HTML/index.html", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }],
   };
+  
   try {
     showDeployBanner();
     await commitFiles([
       { path: `${folder}/meta.json`, content: JSON.stringify(meta, null, 2) },
-      { path: `${folder}/index.html`, content: html },
-      { path: `${folder}/css/style.css`, content: css },
-      { path: `${folder}/js/app.js`, content: js },
+      { path: `${folder}/HTML/index.html`, content: html },
+      { path: `${folder}/CSS/style.css`, content: css },
+      { path: `${folder}/JS/app.js`, content: js },
       { path: `${folder}/source.txt`, content: source },
       { path: "manifest.json", content: JSON.stringify(newManifest, null, 2) },
     ], `Create project ${id}`);
@@ -293,6 +291,7 @@ async function newProject() {
     await showProjects();
   } catch (e) {
     toast("Create failed: " + e.message, "err");
+    hideDeployBanner();
   }
 }
 
@@ -387,7 +386,7 @@ async function pollPages(id) {
       }
       await new Promise(r => setTimeout(r, 5000));
     }
-    hideDeployBanner(); // Hide anyway if it takes too long
+    hideDeployBanner();
   } catch {
     hideDeployBanner();
   }
@@ -395,7 +394,6 @@ async function pollPages(id) {
 
 function playProject() {
   if (!S.project) return;
-  // Added ?v=timestamp to force the browser to bypass GitHub Pages caching
   window.open(`${PAGES_BASE}/projects/${S.project.id}/?v=${Date.now()}`, "_blank");
 }
 
@@ -410,13 +408,17 @@ function quickPreview() {
 function composeHtml(entry, files) {
   const byPath = Object.fromEntries(files.map(f => [f.path, f.content]));
   let html = byPath[entry] || "";
+  
+  // Updated regex to handle new subfolders (e.g. ../CSS/style.css)
   html = html.replace(/<link[^>]*href=["']([^"']+\.css)["'][^>]*>/gi, (m, href) => {
-    const c = byPath[href.replace(/^\.?\//, "")];
-    return c ? `<style>\n${c}\n</style>` : m;
+    let clean = href.replace(/^\.\//, '').replace(/^\.\.\//, '');
+    const match = files.find(f => f.path === clean || f.path.endsWith('/' + clean) || f.path.endsWith(clean));
+    return match ? `<style>\n${match.content}\n</style>` : m;
   });
   html = html.replace(/<script[^>]*src=["']([^"']+\.js)["'][^>]*><\/script>/gi, (m, src) => {
-    const c = byPath[src.replace(/^\.?\//, "")];
-    return c ? `<script>\n${c}\n</script>` : m;
+    let clean = src.replace(/^\.\//, '').replace(/^\.\.\//, '');
+    const match = files.find(f => f.path === clean || f.path.endsWith('/' + clean) || f.path.endsWith(clean));
+    return match ? `<script>\n${match.content}\n</script>` : m;
   });
   return html;
 }
@@ -498,6 +500,9 @@ $("btn-patch-apply").onclick = applyPatchNow;
 $("btn-lock").onclick = () => setLocked(!isLocked());
 $("btn-lock-editor").onclick = () => setLocked(!isLocked());
 $("btn-mode").onclick = () => { if (S.session) S.session.toggleMode(); };
+
+// Hook up new Desktop Format button
+$("btn-format-top").onclick = () => { if (S.session) S.session.formatDocument(); };
 
 document.body.classList.toggle("locked", isLocked());
 $("btn-lock").textContent = isLocked() ? "🔒" : "🔓";

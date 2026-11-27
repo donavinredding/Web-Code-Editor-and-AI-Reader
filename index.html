@@ -79,12 +79,16 @@
   <header class="bar editor-bar">
     <button id="btn-back" title="Back">←</button>
     <span id="editor-title" class="title"></span>
-    <button id="btn-lock-editor" title="Lock">🔓</button>
-    <button id="btn-mode">Edit</button>
-    <button id="btn-quick-preview">Preview</button>
-    <button id="btn-play" class="primary">▶</button>
-    <button id="btn-save">Save</button>
-    <button id="btn-patch">Patch</button>
+    <button id="btn-lock-editor" title="Lock Editor">🔓</button>
+    <button id="btn-mode" title="Toggle Read/Edit Mode">Edit</button>
+    
+    <!-- Desktop Format Button -->
+    <button id="btn-format-top" title="Format Document (Indent)" style="display:none;">{ } Format</button>
+    
+    <button id="btn-quick-preview" title="👁 Preview: Instant local test (unsaved code)">👁 Preview</button>
+    <button id="btn-play" class="primary" title="▶ Play: Open Live GitHub Pages (requires save & deploy)">▶ Play</button>
+    <button id="btn-save" title="Save to GitHub">Save</button>
+    <button id="btn-patch" title="Apply AI Patch">Patch</button>
   </header>
   <div class="editor-body">
     <aside id="file-tree"></aside>
