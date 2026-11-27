@@ -49,7 +49,7 @@ export class EditorSession {
     this.project = project;
     this.states.clear();
     for (const f of project.files) {
-      this.states.set(f.path, { content: f.content, original: f.content, sha: f.sha });
+      this.states.set(f.path, { content: f.content, original: f.content, sha: f.sha, deleted: false });
     }
     const first = project.files[0];
     if (first) this.openFile(first.path);
@@ -137,7 +137,7 @@ export class EditorSession {
   }
 
   renderTree() {
-    const paths = [...this.states.keys()].sort();
+    const paths = [...this.states.entries()].filter(([p, e]) => !e.deleted).map(([p]) => p).sort();
     const rootFiles = [];
     const folders = {};
     
@@ -158,10 +158,7 @@ export class EditorSession {
       return `<div class="file${active}" data-path="${f}">${name}${dirty}</div>`;
     };
 
-    // Render root files first (like index.html)
     for (const f of rootFiles) html.push(renderFile(f));
-    
-    // Then render folders
     for (const [dir, files] of Object.entries(folders)) {
       html.push(`<div class="group">${dir}/</div>`);
       for (const f of files) {
@@ -209,7 +206,7 @@ export class EditorSession {
     add("Paste", () => this.paste());
     add("All", () => this.cmd("selectAll"));
     sep();
-    add("Format", () => this.formatDocument()); // Added Format button
+    add("Format", () => this.formatDocument()); 
     add("Save", () => this.onSave());
     add("▶", () => this.onPlay());
     add("👁", () => this.onQuickPreview());
@@ -440,44 +437,56 @@ export class EditorSession {
   }
 
   getFileList() {
-    return [...this.states.keys()].map(path => ({
+    return [...this.states.entries()].filter(([p, e]) => !e.deleted).map(([path]) => ({
       path,
       type: path.endsWith(".html") ? "html" : path.endsWith(".css") ? "css" : path.endsWith(".js") ? "js" : path.endsWith(".svg") ? "svg" : "text",
     }));
   }
 
   getContent(path) { return this.states.get(path)?.content ?? ""; }
+  
   getChangedFiles() {
     const out = [];
     for (const [path, e] of this.states) {
-      if (e.content !== e.original) out.push({ path, content: e.content, originalContent: e.original });
+      if (e.deleted || e.content !== e.original) {
+        out.push({ path, content: e.deleted ? null : e.content, originalContent: e.original });
+      }
     }
     return out;
   }
+  
   markSaved() {
     for (const e of this.states.values()) e.original = e.content;
     this.renderTree();
   }
+  
   updateFile(path, content) {
     const e = this.states.get(path);
     if (e) { 
       e.content = content; 
+      e.deleted = false;
       if (e.state) {
         e.state = e.state.update({ changes: { from: 0, to: e.state.doc.length, insert: content } }).state;
       }
     }
-    else this.states.set(path, { content, original: null, sha: null });
+    else this.states.set(path, { content, original: null, sha: null, deleted: false });
     if (this.activeFile === path) this.openFile(path);
   }
+  
   deleteFile(path) {
-    this.states.delete(path);
+    const e = this.states.get(path);
+    if (e) {
+        e.deleted = true;
+        e.content = null;
+    }
     if (this.activeFile === path) {
       this.activeFile = null;
-      const first = this.states.keys().next().value;
-      if (first) this.openFile(first);
+      const first = this.getFileList()[0];
+      if (first) this.openFile(first.path);
     }
     this.renderTree();
   }
+  
   destroy() {
     if (this.view) { this.view.destroy(); this.view = null; }
     this.toolbar.innerHTML = "";

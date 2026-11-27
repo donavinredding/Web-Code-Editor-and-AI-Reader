@@ -309,6 +309,14 @@ async function openProject(id) {
     }
     S.project = { id, ...meta, files, metaSha: metaFile.sha };
     $("editor-title").textContent = meta.name;
+    
+    // Check if this is an old project that needs migration
+    if (S.project.entry === "index.html") {
+        $("btn-migrate").style.display = "block";
+    } else {
+        $("btn-migrate").style.display = "none";
+    }
+
     if (!S.session) S.session = new EditorSession({
       host: $("cm-host"),
       tree: $("file-tree"),
@@ -334,6 +342,24 @@ function closeEditor() {
   S.project = null;
 }
 
+async function migrateProject() {
+    if (!S.project || !S.session) return;
+    const html = S.session.getContent("index.html");
+    if (!html) return toast("index.html not found", "err");
+    
+    // Fix relative paths to match new folders
+    let newHtml = html.replace(/href="css\//g, 'href="../CSS/').replace(/href="CSS\//g, 'href="../CSS/');
+    newHtml = newHtml.replace(/src="js\//g, 'src="../JS/').replace(/src="JS\//g, 'src="../JS/');
+    
+    S.session.updateFile("HTML/index.html", newHtml);
+    S.session.deleteFile("index.html");
+    S.project.entry = "HTML/index.html";
+    
+    $("btn-migrate").style.display = "none";
+    await saveProject();
+    toast("Project migrated to HTML/ folder!", "ok");
+}
+
 async function saveProject() {
   if (isLocked()) return toast("Locked", "err");
   if (!S.project || !S.session) return;
@@ -353,6 +379,7 @@ async function saveProject() {
     updatedAt: new Date().toISOString(),
     projects: S.manifest.projects.map(p => p.id === id ? { ...p, updatedAt: new Date().toISOString() } : p),
   };
+  
   const changes = changed.map(c => ({ path: `${folder}/${c.path}`, content: c.content }));
   changes.push({ path: `${folder}/source.txt`, content: source });
   changes.push({ path: `${folder}/meta.json`, content: JSON.stringify(meta, null, 2) });
@@ -501,8 +528,9 @@ $("btn-lock").onclick = () => setLocked(!isLocked());
 $("btn-lock-editor").onclick = () => setLocked(!isLocked());
 $("btn-mode").onclick = () => { if (S.session) S.session.toggleMode(); };
 
-// Hook up new Desktop Format button
+// Hook up new Desktop Format button and Migrate button
 $("btn-format-top").onclick = () => { if (S.session) S.session.formatDocument(); };
+$("btn-migrate").onclick = migrateProject;
 
 document.body.classList.toggle("locked", isLocked());
 $("btn-lock").textContent = isLocked() ? "🔒" : "🔓";
