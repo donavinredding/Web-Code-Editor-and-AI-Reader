@@ -43,11 +43,11 @@ export class EditorSession {
     this.modifier = null; 
     this.searchState = null;
     
-    // Add watermark element to editor host
+    // Add Watermark (SVG Eye) to editor host
     if (!this.host.querySelector("#read-watermark")) {
       const wm = document.createElement("div");
       wm.id = "read-watermark";
-      wm.textContent = "🔒";
+      wm.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>`;
       this.host.appendChild(wm);
     }
 
@@ -188,7 +188,6 @@ export class EditorSession {
   buildToolbar() {
     const tb = this.toolbar;
     tb.innerHTML = "";
-    // Added 'editOnly' parameter to mark buttons that should hide in Read Mode
     const add = (label, act, editOnly = false) => {
       const b = document.createElement("button");
       b.textContent = label;
@@ -200,8 +199,8 @@ export class EditorSession {
     const sep = () => { const s = document.createElement("div"); s.className = "sep"; tb.appendChild(s); };
     
     add("Ctrl", () => this.toggleModifier("ctrl"));
-    add("Shift", () => this.toggleModifier("shift"), true); // Hide in read mode
-    add("Tab", () => this.applyTab(), true); // Hide in read mode
+    add("Shift", () => this.toggleModifier("shift"), true);
+    add("Tab", () => this.applyTab(), true);
     sep();
     add("←", () => this.arrow("left"));
     add("↑", () => this.arrow("up"));
@@ -209,19 +208,19 @@ export class EditorSession {
     add("↓", () => this.arrow("down"));
     sep();
     add("Search", () => this.toggleSearch());
-    add("Undo", () => this.cmd("undo"), true); // Hide in read mode
-    add("Redo", () => this.cmd("redo"), true); // Hide in read mode
+    add("Undo", () => this.cmd("undo"), true);
+    add("Redo", () => this.cmd("redo"), true);
     sep();
     add("Copy", () => this.cmd("copy"));
-    add("Cut", () => this.cmd("cut"), true); // Hide in read mode
-    add("Paste", () => this.paste(), true); // Hide in read mode
+    add("Cut", () => this.cmd("cut"), true);
+    add("Paste", () => this.paste(), true);
     add("All", () => this.cmd("selectAll"));
     sep();
-    add("Format", () => this.formatDocument(), true); // Hide in read mode
-    add("Save", () => this.onSave(), true); // Hide in read mode
+    add("Format", () => this.formatDocument(), true); 
+    add("Save", () => this.onSave(), true); 
     add("▶", () => this.onPlay());
     add("👁", () => this.onQuickPreview());
-    add("Patch", () => this.onPatch(), true); // Hide in read mode
+    add("Patch", () => this.onPatch(), true); 
     add("A-", () => this.fontDelta(-1));
     add("A+", () => this.fontDelta(+1));
   }
