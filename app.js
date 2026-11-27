@@ -310,7 +310,6 @@ async function openProject(id) {
     S.project = { id, ...meta, files, metaSha: metaFile.sha };
     $("editor-title").textContent = meta.name;
     
-    // Check if this is an old project that needs migration
     if (S.project.entry === "index.html") {
         $("btn-migrate").style.display = "block";
     } else {
@@ -325,12 +324,22 @@ async function openProject(id) {
       onPlay: playProject,
       onQuickPreview: quickPreview,
       onPatch: openPatch,
-      onModeChange: (mode) => { $("btn-mode").textContent = mode === "ro" ? "Edit" : "Read"; },
+      onModeChange: (mode) => { 
+        const btn = $("btn-mode");
+        if (mode === "ro") {
+          btn.textContent = "🔒 Read-Only";
+          btn.className = "mode-read";
+          document.body.classList.add("read-mode");
+        } else {
+          btn.textContent = "✏️ Editing";
+          btn.className = "mode-edit";
+          document.body.classList.remove("read-mode");
+        }
+      },
       getLocked: isLocked,
     });
     S.session.load(S.project);
     setLocked(isLocked());
-    $("btn-mode").textContent = "Edit";
   } catch (e) {
     $("editor-title").textContent = "Error";
     toast(e.message, "err");
@@ -347,7 +356,6 @@ async function migrateProject() {
     const html = S.session.getContent("index.html");
     if (!html) return toast("index.html not found", "err");
     
-    // Fix relative paths to match new folders
     let newHtml = html.replace(/href="css\//g, 'href="../CSS/').replace(/href="CSS\//g, 'href="../CSS/');
     newHtml = newHtml.replace(/src="js\//g, 'src="../JS/').replace(/src="JS\//g, 'src="../JS/');
     
@@ -435,8 +443,6 @@ function quickPreview() {
 function composeHtml(entry, files) {
   const byPath = Object.fromEntries(files.map(f => [f.path, f.content]));
   let html = byPath[entry] || "";
-  
-  // Updated regex to handle new subfolders (e.g. ../CSS/style.css)
   html = html.replace(/<link[^>]*href=["']([^"']+\.css)["'][^>]*>/gi, (m, href) => {
     let clean = href.replace(/^\.\//, '').replace(/^\.\.\//, '');
     const match = files.find(f => f.path === clean || f.path.endsWith('/' + clean) || f.path.endsWith(clean));
@@ -527,8 +533,6 @@ $("btn-patch-apply").onclick = applyPatchNow;
 $("btn-lock").onclick = () => setLocked(!isLocked());
 $("btn-lock-editor").onclick = () => setLocked(!isLocked());
 $("btn-mode").onclick = () => { if (S.session) S.session.toggleMode(); };
-
-// Hook up new Desktop Format button and Migrate button
 $("btn-format-top").onclick = () => { if (S.session) S.session.formatDocument(); };
 $("btn-migrate").onclick = migrateProject;
 
