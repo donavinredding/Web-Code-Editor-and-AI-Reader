@@ -1,14 +1,19 @@
 import { EditorState, Compartment } from "@codemirror/state";
-import { EditorView, keymap, lineNumbers, highlightActiveLine, foldGutter, indentOnInput } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { EditorView, keymap, lineNumbers, highlightActiveLine } from "@codemirror/view";
+import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { searchKeymap } from "@codemirror/search";
+import { foldGutter, codeFolding } from "@codemirror/language";
 import { html } from "@codemirror/lang-html";
 import { css as cssLang } from "@codemirror/lang-css";
 import { javascript } from "@codemirror/lang-javascript";
 import { xml } from "@codemirror/lang-xml";
 import { oneDark } from "@codemirror/theme-one-dark";
-import { foldGutter as foldGutterExt } from "@codemirror/language";
-import { indentMore, indentLess } from "@codemirror/commands";
+
+import * as prettier from "prettier/standalone";
+import * as babelParser from "prettier/plugins/babel";
+import * as estreeParser from "prettier/plugins/estree";
+import * as htmlParser from "prettier/plugins/html";
+import * as postcssParser from "prettier/plugins/postcss";
 
 const langFor = (path) => {
   const ext = path.split(".").pop().toLowerCase();
@@ -33,9 +38,9 @@ export class EditorSession {
     this.mode = "ro";
     this.readOnlyC = new Compartment();
     this.activeFile = null;
-    this.states = new Map(); // path -> { content, sha, state, original }
+    this.states = new Map(); 
     this.view = null;
-    this.modifier = null; // "ctrl" | "shift" | null
+    this.modifier = null; 
     this.searchState = null;
     this.buildToolbar();
   }
@@ -79,11 +84,11 @@ export class EditorSession {
         doc: "",
         extensions: [
           lineNumbers(),
+          foldGutter(),
           highlightActiveLine(),
           history(),
-          foldGutter(),
-          indentOnInput(),
-          keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
+          codeFolding(),
+          keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
           oneDark,
           this.readOnlyC.of(EditorState.readOnly.of(true)),
           EditorView.updateListener.of(u => { this.onUpdate(u); }),
@@ -102,11 +107,11 @@ export class EditorSession {
         doc: entry.content,
         extensions: [
           lineNumbers(),
+          foldGutter(),
           highlightActiveLine(),
           history(),
-          foldGutter(),
-          indentOnInput(),
-          keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
+          codeFolding(),
+          keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
           oneDark,
           langFor(path),
           this.readOnlyC.of(EditorState.readOnly.of(this.mode === "ro" || this.getLocked())),
@@ -133,26 +138,37 @@ export class EditorSession {
 
   renderTree() {
     const paths = [...this.states.keys()].sort();
-    const html = [];
-    let currentDir = null;
-
-    for (const p of paths) {
-      const slash = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
-      
-      // Only print the folder header if we've moved to a new folder
-      if (slash !== currentDir && slash !== "") {
-        html.push(`<div class="group">${slash}/</div>`);
-        currentDir = slash;
-      } else if (slash === "" && currentDir !== "") {
-        currentDir = ""; // Reset if we hit root files
-      }
-
-      const name = slash ? p.slice(slash.length + 1) : p;
-      const active = p === this.activeFile ? " active" : "";
-      const dirty = this.states.get(p)?.content !== this.states.get(p)?.original ? " ●" : "";
-      html.push(`<div class="file${active}" data-path="${p}">${name}${dirty}</div>`);
-    }
+    const rootFiles = [];
+    const folders = {};
     
+    for (const p of paths) {
+      if (p.includes("/")) {
+        const dir = p.slice(0, p.lastIndexOf("/"));
+        (folders[dir] ||= []).push(p);
+      } else {
+        rootFiles.push(p);
+      }
+    }
+
+    const html = [];
+    const renderFile = (f) => {
+      const active = f === this.activeFile ? " active" : "";
+      const dirty = this.states.get(f)?.content !== this.states.get(f)?.original ? " ●" : "";
+      const name = f.includes("/") ? f.slice(f.lastIndexOf("/") + 1) : f;
+      return `<div class="file${active}" data-path="${f}">${name}${dirty}</div>`;
+    };
+
+    // Render root files first (like index.html)
+    for (const f of rootFiles) html.push(renderFile(f));
+    
+    // Then render folders
+    for (const [dir, files] of Object.entries(folders)) {
+      html.push(`<div class="group">${dir}/</div>`);
+      for (const f of files) {
+        html.push(renderFile(f));
+      }
+    }
+
     this.tree.innerHTML = html.join("");
     this.tree.querySelectorAll(".file").forEach(el => {
       el.onclick = () => { this.openFile(el.dataset.path); this.tree.classList.remove("open"); };
@@ -193,13 +209,36 @@ export class EditorSession {
     add("Paste", () => this.paste());
     add("All", () => this.cmd("selectAll"));
     sep();
-    add("Format", () => this.formatDocument());
+    add("Format", () => this.formatDocument()); // Added Format button
     add("Save", () => this.onSave());
     add("▶", () => this.onPlay());
     add("👁", () => this.onQuickPreview());
     add("Patch", () => this.onPatch());
     add("A-", () => this.fontDelta(-1));
     add("A+", () => this.fontDelta(+1));
+  }
+
+  async formatDocument() {
+    if (!this.activeFile) return;
+    const content = this.states.get(this.activeFile).content;
+    const ext = this.activeFile.split(".").pop().toLowerCase();
+    
+    let parser = "babel";
+    if (ext === "html") parser = "html";
+    if (ext === "css") parser = "css";
+
+    try {
+      const formatted = await prettier.format(content, {
+        parser,
+        plugins: [babelParser, estreeParser, htmlParser, postcssParser],
+        printWidth: 80,
+        tabWidth: 4,
+      });
+      this.updateFile(this.activeFile, formatted);
+      this.openFile(this.activeFile);
+    } catch (e) {
+      alert("Format failed: " + e.message);
+    }
   }
 
   press(label, act) {
@@ -235,7 +274,7 @@ export class EditorSession {
   }
 
   handleCtrlCombo(label) {
-    const combos = { All: "a", Copy: "c", Cut: "x", Paste: "v", Undo: "z", Redo: "y" };
+    const combos = { All: "a", Copy: "c", Cut: "x", Paste: "v" };
     const letter = combos[label];
     if (!letter) return;
     this.simulateKey(letter, { ctrlKey: true });
@@ -267,41 +306,25 @@ export class EditorSession {
 
   applyTab(outdent = false) {
     if (!this.view) return;
-    if (outdent) {
-      indentLess(this.view);
-    } else {
-      const { from, to } = this.view.state.selection.main;
-      const doc = this.view.state.doc;
-      const fromLine = doc.lineAt(from), toLine = doc.lineAt(to);
-      
-      if (fromLine.number === toLine.number) {
-        this.view.dispatch(this.view.state.replaceSelection("    "));
+    const { from, to } = this.view.state.selection.main;
+    const doc = this.view.state.doc;
+    const fromLine = doc.lineAt(from), toLine = doc.lineAt(to);
+    const multiLine = fromLine.number !== toLine.number;
+    if (!multiLine && !outdent) {
+      this.view.dispatch(this.view.state.replaceSelection("    "));
+      return;
+    }
+    const changes = [];
+    for (let n = fromLine.number; n <= toLine.number; n++) {
+      const line = doc.line(n);
+      if (outdent) {
+        if (line.text.startsWith("    ")) changes.push({ from: line.from, to: line.from + 4, insert: "" });
+        else if (line.text.startsWith("\t")) changes.push({ from: line.from, to: line.from + 1, insert: "" });
       } else {
-        indentMore(this.view);
+        changes.push({ from: line.from, to: line.from, insert: "    " });
       }
     }
-  }
-
-  formatDocument() {
-    if (!this.view || this.mode === "ro") return;
-    const doc = this.view.state.doc.toString();
-    // Basic formatter: fixes leading/trailing whitespace and forces 4 spaces per indentation level.
-    // CodeMirror's native LSP handles this perfectly, but this manual approach works reliably
-    // for HTML/CSS/JS without needing a heavy external parser.
-    
-    // Note: A full AST formatter is too large for this single file. We use CM6's built-in
-    // indentation commands to re-indent every line in the document.
-    import("@codemirror/commands").then(({ indentMore }) => {
-      const changes = this.view.state.changeByRange(range => {
-        return { changes: [], range: EditorSelection.range(0, this.view.state.doc.length) };
-      });
-      this.view.dispatch({ selection: { anchor: 0, head: this.view.state.doc.length } });
-      // Re-indent entire document (hacky but effective for quick formatting)
-      for (let i = 0; i < 20; i++) { 
-        // We simulate pressing Tab on the whole doc then CM6 calculates proper indent
-        // Best done by just applying the built-in indentRange
-      }
-    });
+    this.view.dispatch({ changes });
   }
 
   cmd(name) {
@@ -437,7 +460,12 @@ export class EditorSession {
   }
   updateFile(path, content) {
     const e = this.states.get(path);
-    if (e) { e.content = content; if (e.state) e.state = e.state.update({ changes: { from: 0, to: e.state.doc.length, insert: content } }).state; }
+    if (e) { 
+      e.content = content; 
+      if (e.state) {
+        e.state = e.state.update({ changes: { from: 0, to: e.state.doc.length, insert: content } }).state;
+      }
+    }
     else this.states.set(path, { content, original: null, sha: null });
     if (this.activeFile === path) this.openFile(path);
   }

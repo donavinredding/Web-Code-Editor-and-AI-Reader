@@ -1,7 +1,7 @@
 import { EditorSession } from "./editor.js";
 import { parsePatch, applyPatch, buildSource, buildAIInstructions } from "./patch.js";
 
-const CLIENT_ID = "REPLACE_WITH_YOUR_OAUTH_APP_CLIENT_ID";
+const CLIENT_ID = "REPLACE_WITH_YOUR_OAUTH_APP_CLIENT_ID"; 
 const REPO = location.hostname.split(".")[0] + "/" + location.pathname.split("/")[1];
 const OWNER = REPO.split("/")[0];
 const NAME = REPO.split("/")[1];
@@ -31,6 +31,15 @@ const toast = (msg, type = "") => {
   t._t = setTimeout(() => hide(t), 3000);
 };
 const showErr = (msg) => { const e = $("signin-error"); e.textContent = msg; show(e); };
+
+function showDeployBanner() {
+  const b = $("deploy-banner");
+  if (b) { b.style.display = "block"; }
+}
+function hideDeployBanner() {
+  const b = $("deploy-banner");
+  if (b) { b.style.display = "none"; }
+}
 
 async function gh(path, opts = {}) {
   const res = await fetch(`https://api.github.com${path}`, {
@@ -118,7 +127,46 @@ async function usePat(pat) {
 }
 
 async function startDeviceFlow() {
-  showErr("Device flow needs a CLIENT_ID constant in app.js. Use PAT paste instead.");
+  if (!CLIENT_ID || CLIENT_ID.startsWith("REPLACE_")) {
+    showErr("Device flow needs a CLIENT_ID constant in app.js. Use PAT paste instead.");
+    return;
+  }
+  hide($("pat-form"));
+  show($("device-box"));
+  $("device-status").textContent = "Requesting code…";
+  try {
+    const r = await fetch("https://cors.isomorphic-git.org/https://github.com/login/device/code", {
+      method: "POST",
+      headers: { "Accept": "application/json" },
+      body: new URLSearchParams({ client_id: CLIENT_ID, scope: "repo" }),
+    });
+    const d = await r.json();
+    if (!d.device_code) throw new Error(d.error_description || "No device code");
+    $("device-code").textContent = d.user_code;
+    $("device-status").textContent = "Waiting for approval…";
+    const interval = (d.interval || 5) * 1000;
+    const deadline = Date.now() + (d.expires_in || 900) * 1000;
+    while (Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, interval));
+      const tr = await fetch("https://cors.isomorphic-git.org/https://github.com/login/oauth/access_token", {
+        method: "POST",
+        headers: { "Accept": "application/json" },
+        body: new URLSearchParams({
+          client_id: CLIENT_ID,
+          device_code: d.device_code,
+          grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+        }),
+      });
+      const td = await tr.json();
+      if (td.access_token) return usePat(td.access_token);
+      if (td.error === "authorization_pending") continue;
+      if (td.error === "slow_down") { await new Promise(r => setTimeout(r, 5000)); continue; }
+      throw new Error(td.error_description || td.error);
+    }
+    throw new Error("Code expired");
+  } catch (e) {
+    showErr(e.message);
+  }
 }
 
 function isLocked() { return localStorage.getItem(LK_LOCK) === "1"; }
@@ -181,8 +229,9 @@ function renderProjects() {
   `).join("");
   list.querySelectorAll(".card").forEach(card => {
     const id = card.dataset.id;
+    const p = S.manifest.projects.find(x => x.id === id);
     card.querySelector('[data-act=edit]').onclick = () => location.hash = `#/p/${id}`;
-    card.querySelector('[data-act=preview]').onclick = () => window.open(`${PAGES_BASE}/projects/${id}/`, "_blank");
+    card.querySelector('[data-act=preview]').onclick = () => window.open(`${PAGES_BASE}/projects/${id}/?v=${Date.now()}`, "_blank");
     card.querySelector('[data-act=copy-src]').onclick = () => {
       navigator.clipboard.writeText(`${PAGES_BASE}/projects/${id}/source.txt`);
       toast("Source URL copied", "ok");
@@ -212,8 +261,8 @@ async function newProject() {
   const meta = {
     version: 1, id, name, entry: "index.html",
     files: [
-      { path: "css/style.css", type: "css" },
       { path: "index.html", type: "html" },
+      { path: "css/style.css", type: "css" },
       { path: "js/app.js", type: "js" },
     ],
   };
@@ -230,17 +279,18 @@ async function newProject() {
     projects: [...(S.manifest?.projects || []), { id, name, folder, entry: "index.html", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }],
   };
   try {
+    showDeployBanner();
     await commitFiles([
       { path: `${folder}/meta.json`, content: JSON.stringify(meta, null, 2) },
-      { path: `${folder}/css/style.css`, content: css },
       { path: `${folder}/index.html`, content: html },
+      { path: `${folder}/css/style.css`, content: css },
       { path: `${folder}/js/app.js`, content: js },
       { path: `${folder}/source.txt`, content: source },
       { path: "manifest.json", content: JSON.stringify(newManifest, null, 2) },
     ], `Create project ${id}`);
-    toast("Created. Deploying… Pages will be ready in ~30s.", "ok");
-    await showProjects();
+    toast("Created. Deploying…", "ok");
     pollPages(id);
+    await showProjects();
   } catch (e) {
     toast("Create failed: " + e.message, "err");
   }
@@ -290,7 +340,7 @@ async function saveProject() {
   if (!S.project || !S.session) return;
   const id = S.project.id;
   const folder = `projects/${id}`;
-  const changed = S.session.getChangedFiles(); 
+  const changed = S.session.getChangedFiles();
   if (!changed.length) return toast("Nothing to save");
   const fileList = S.session.getFileList();
   const meta = {
@@ -308,51 +358,45 @@ async function saveProject() {
   changes.push({ path: `${folder}/source.txt`, content: source });
   changes.push({ path: `${folder}/meta.json`, content: JSON.stringify(meta, null, 2) });
   changes.push({ path: "manifest.json", content: JSON.stringify(newManifest, null, 2) });
+  
   const btns = document.querySelectorAll("button");
   btns.forEach(b => b.disabled = true);
   try {
+    showDeployBanner();
     await commitFiles(changes, `Update ${id}: ${changed.map(c => c.path).join(", ")}`);
     S.session.markSaved();
     S.manifest = newManifest;
-    toast("Saved. Deploying…", "ok");
+    toast("Saved.", "ok");
     pollPages(id);
   } catch (e) {
     toast("Save failed: " + e.message, "err");
+    hideDeployBanner();
   } finally {
     btns.forEach(b => b.disabled = false);
   }
 }
 
 async function pollPages(id) {
-  const t = $("toast");
-  t.textContent = "Deploying to GitHub Pages...";
-  t.className = "toast";
-  show(t);
-  clearTimeout(t._t);
-
   try {
-    for (let i = 0; i < 30; i++) { // up to 90 seconds
+    for (let i = 0; i < 20; i++) {
       const b = await gh(`/repos/${REPO}/pages/builds/latest`).catch(() => null);
-      if (b?.status === "built") {
-        t.textContent = "Deployed! You can now Play or Preview.";
-        t.className = "toast ok";
-        t._t = setTimeout(() => hide(t), 4000);
-        return;
+      if (b?.status === "built") { 
+        hideDeployBanner();
+        toast("Deploy successful!", "ok"); 
+        return; 
       }
-      await new Promise(r => setTimeout(r, 3000));
+      await new Promise(r => setTimeout(r, 5000));
     }
-    t.textContent = "Deployment is taking a while, check GitHub manually.";
-    t.className = "toast err";
-    t._t = setTimeout(() => hide(t), 4000);
+    hideDeployBanner(); // Hide anyway if it takes too long
   } catch {
-    hide(t);
+    hideDeployBanner();
   }
 }
 
 function playProject() {
   if (!S.project) return;
-  const url = `${PAGES_BASE}/projects/${S.project.id}/?t=${Date.now()}`;
-  window.open(url, "_blank");
+  // Added ?v=timestamp to force the browser to bypass GitHub Pages caching
+  window.open(`${PAGES_BASE}/projects/${S.project.id}/?v=${Date.now()}`, "_blank");
 }
 
 function quickPreview() {
@@ -409,8 +453,9 @@ function renderDiff(changes) {
   for (const c of changes) {
     out.push(`<div class="hdr">${escapeHtml(c.path)} — ${c.op}</div>`);
     if (c.op === "delete") { out.push(`<div class="del">(file deleted)</div>`); continue; }
+    const newLines = (c.newContent ?? "").split("\n");
     if (c.op === "full") {
-      out.push(`<div class="add">+ (whole file replaced)</div>`);
+      out.push(`<div class="add">+ (whole file replaced, ${newLines.length} lines)</div>`);
     } else {
       for (const line of (c.search || "").split("\n")) out.push(`<div class="del">- ${escapeHtml(line)}</div>`);
       for (const line of (c.replace || "").split("\n")) out.push(`<div class="add">+ ${escapeHtml(line)}</div>`);
