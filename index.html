@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport"
+        content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+    <meta name="theme-color" content="#0d1117">
+    <title>ai-code-store</title>
+    <link rel="stylesheet" href="style.css">
+    <script type="importmap">
+{
+  "imports": {
+    "@codemirror/state": "https://esm.sh/@codemirror/state@6.4.1",
+    "@codemirror/view": "https://esm.sh/@codemirror/view@6.34.0?external=@codemirror/state",
+    "@codemirror/language": "https://esm.sh/@codemirror/language@6.10.2?external=@codemirror/state,@codemirror/view,@lezer/common,@lezer/highlight,@lezer/lr",
+    "@codemirror/commands": "https://esm.sh/@codemirror/commands@6.6.0?external=@codemirror/state,@codemirror/view,@codemirror/language",
+    "@codemirror/search": "https://esm.sh/@codemirror/search@6.5.6?external=@codemirror/state,@codemirror/view",
+    "@codemirror/lang-html": "https://esm.sh/@codemirror/lang-html@6.4.9?external=@codemirror/state,@codemirror/view,@codemirror/language,@codemirror/lang-css,@codemirror/lang-javascript,@lezer/common,@lezer/highlight,@lezer/html",
+    "@codemirror/lang-css": "https://esm.sh/@codemirror/lang-css@6.3.0?external=@codemirror/state,@codemirror/view,@codemirror/language,@lezer/common,@lezer/highlight,@lezer/css",
+    "@codemirror/lang-javascript": "https://esm.sh/@codemirror/lang-javascript@6.2.2?external=@codemirror/state,@codemirror/view,@codemirror/language,@lezer/common,@lezer/highlight,@lezer/javascript",
+    "@codemirror/lang-xml": "https://esm.sh/@codemirror/lang-xml@6.1.0?external=@codemirror/state,@codemirror/view,@codemirror/language,@lezer/common,@lezer/highlight,@lezer/xml",
+    "@codemirror/theme-one-dark": "https://esm.sh/@codemirror/theme-one-dark@6.1.2?external=@codemirror/state,@codemirror/view,@codemirror/language,@lezer/highlight",
+    "@lezer/common": "https://esm.sh/@lezer/common@1.2.1",
+    "@lezer/highlight": "https://esm.sh/@lezer/highlight@1.2.0?external=@lezer/common",
+    "@lezer/lr": "https://esm.sh/@lezer/lr@1.4.1?external=@lezer/common",
+    "@lezer/html": "https://esm.sh/@lezer/html@1.3.10?external=@lezer/common,@lezer/lr,@lezer/highlight",
+    "@lezer/css": "https://esm.sh/@lezer/css@1.1.8?external=@lezer/common,@lezer/lr,@lezer/highlight",
+    "@lezer/javascript": "https://esm.sh/@lezer/javascript@1.4.17?external=@lezer/common,@lezer/lr,@lezer/highlight",
+    "@lezer/xml": "https://esm.sh/@lezer/xml@1.0.5?external=@lezer/common,@lezer/lr,@lezer/highlight"
+  }
+}
+</script>
+</head>
+
+<body>
+
+    <section id="view-signin" class="view">
+        <div class="signin-box">
+            <h1>ai-code-store</h1>
+            <p class="muted">Sign in to edit projects.</p>
+            <button id="btn-pat-signin" class="primary">Paste a token</button>
+            <button id="btn-device-signin">Sign in with GitHub (device flow)</button>
+            <div id="pat-form" hidden>
+                <input id="pat-input" type="password" placeholder="ghp_… or github_pat_…" autocomplete="off">
+                <button id="btn-pat-save" class="primary">Use this token</button>
+                <p class="muted small">Fine-grained token with <b>Contents: Read &amp; Write</b> on this repo only.</p>
+            </div>
+            <div id="device-box" hidden>
+                <p>Open <a href="https://github.com/login/device" target="_blank"
+                        rel="noopener">github.com/login/device</a></p>
+                <p>Enter code: <strong id="device-code" class="code-big"></strong></p>
+                <p id="device-status" class="muted"></p>
+            </div>
+            <p id="signin-error" class="error" hidden></p>
+        </div>
+    </section>
+
+    <section id="view-projects" class="view" hidden>
+        <header class="bar">
+            <h1>Projects</h1>
+            <div class="bar-actions">
+                <button id="btn-lock" title="Lock this device">🔓</button>
+                <button id="btn-new-project" class="primary">+ New</button>
+            </div>
+        </header>
+        <div id="project-list" class="list"></div>
+        <footer class="bar-bottom">
+            <button id="btn-signout">Sign out</button>
+        </footer>
+    </section>
+
+    <section id="view-editor" class="view" hidden>
+        <header class="bar editor-bar">
+            <button id="btn-back" title="Back">←</button>
+            <span id="editor-title" class="title"></span>
+            <button id="btn-lock-editor" title="Lock">🔓</button>
+            <button id="btn-mode">Edit</button>
+            <button id="btn-quick-preview">Preview</button>
+            <button id="btn-play" class="primary">▶</button>
+            <button id="btn-save">Save</button>
+            <button id="btn-patch">Patch</button>
+        </header>
+        <div class="editor-body">
+            <aside id="file-tree"></aside>
+            <div id="cm-host"></div>
+        </div>
+        <div id="toolbar" class="toolbar"></div>
+    </section>
+
+    <div id="patch-drawer" hidden>
+        <header class="bar">
+            <span>Apply Patch</span>
+            <button id="btn-patch-close">×</button>
+        </header>
+        <textarea id="patch-input" placeholder="Paste ```patch blocks here…"></textarea>
+        <div id="patch-diff" class="diff"></div>
+        <div class="bar-bottom">
+            <button id="btn-patch-parse">Parse</button>
+            <button id="btn-patch-apply" class="primary" disabled>Apply</button>
+        </div>
+    </div>
+
+    <div id="toast" class="toast" hidden></div>
+    <script type="module" src="app.js"></script>
+</body>
+
+</html>

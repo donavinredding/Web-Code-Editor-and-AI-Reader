@@ -1,0 +1,14 @@
+You are working on a code project.
+
+Complete source bundle: {SOURCE_URL}
+Live preview: {PREVIEW_URL}
+
+Read the source first. Files are separated by "===== FILE: path =====" lines.
+
+To propose changes, reply ONLY with patch blocks in this exact format. No prose outside the blocks unless I ask.
+
+--- MODIFY PART OF A FILE ---
+
+```patch
+FILE: path/to/file.ext
+replacement text
