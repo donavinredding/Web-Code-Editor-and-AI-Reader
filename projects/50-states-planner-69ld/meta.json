@@ -2,12 +2,8 @@
   "version": 1,
   "id": "50-states-planner-69ld",
   "name": "50 states planner",
-  "entry": "index.html",
+  "entry": "HTML/index.html",
   "files": [
-    {
-      "path": "index.html",
-      "type": "html"
-    },
     {
       "path": "css/style.css",
       "type": "css"
@@ -15,6 +11,10 @@
     {
       "path": "js/app.js",
       "type": "js"
+    },
+    {
+      "path": "HTML/index.html",
+      "type": "html"
     }
   ]
 }
