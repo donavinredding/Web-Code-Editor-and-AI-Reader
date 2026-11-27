@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-11-27T23:30:01.835Z",
+  "updatedAt": "2026-11-27T23:39:09.575Z",
   "projects": [
     {
       "id": "50-states-planner-69ld",
@@ -9,14 +9,6 @@
       "entry": "index.html",
       "createdAt": "2026-11-27T18:49:01.841Z",
       "updatedAt": "2026-11-27T23:30:01.835Z"
-    },
-    {
-      "id": "test-e1fa",
-      "name": "Test",
-      "folder": "projects/test-e1fa",
-      "entry": "HTML/index.html",
-      "createdAt": "2026-11-27T22:47:05.874Z",
-      "updatedAt": "2026-11-27T22:47:05.874Z"
     },
     {
       "id": "test-to-see-what-happens-70b2",
