@@ -1,234 +1,143 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
-    <head>
-        <meta charset="utf-8" />
-        <meta
-            name="viewport"
-            content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"
-        />
-        <meta name="theme-color" content="#0d1117" />
-        <title>Web Code Editor & AI Reading</title>
-        <link rel="stylesheet" href="style.css" />
-        <script type="importmap">
-            {
-                "imports": {
-                    "@codemirror/state": "https://esm.sh/@codemirror/state@6.4.1",
-                    "@codemirror/view": "https://esm.sh/@codemirror/view@6.34.0?external=@codemirror/state",
-                    "@codemirror/language": "https://esm.sh/@codemirror/language@6.10.2?external=@codemirror/state,@codemirror/view,@lezer/common,@lezer/highlight,@lezer/lr",
-                    "@codemirror/commands": "https://esm.sh/@codemirror/commands@6.6.0?external=@codemirror/state,@codemirror/view,@codemirror/language",
-                    "@codemirror/search": "https://esm.sh/@codemirror/search@6.5.6?external=@codemirror/state,@codemirror/view",
-                    "@codemirror/lang-html": "https://esm.sh/@codemirror/lang-html@6.4.9?external=@codemirror/state,@codemirror/view,@codemirror/language,@codemirror/lang-css,@codemirror/lang-javascript,@lezer/common,@lezer/highlight,@lezer/html",
-                    "@codemirror/lang-css": "https://esm.sh/@codemirror/lang-css@6.3.0?external=@codemirror/state,@codemirror/view,@codemirror/language,@lezer/common,@lezer/highlight,@lezer/css",
-                    "@codemirror/lang-javascript": "https://esm.sh/@codemirror/lang-javascript@6.2.2?external=@codemirror/state,@codemirror/view,@codemirror/language,@lezer/common,@lezer/highlight,@lezer/javascript",
-                    "@codemirror/lang-xml": "https://esm.sh/@codemirror/lang-xml@6.1.0?external=@codemirror/state,@codemirror/view,@codemirror/language,@lezer/common,@lezer/highlight,@lezer/xml",
-                    "@codemirror/theme-one-dark": "https://esm.sh/@codemirror/theme-one-dark@6.1.2?external=@codemirror/state,@codemirror/view,@codemirror/language,@lezer/highlight",
-                    "@lezer/common": "https://esm.sh/@lezer/common@1.2.1",
-                    "@lezer/highlight": "https://esm.sh/@lezer/highlight@1.2.0?external=@lezer/common",
-                    "@lezer/lr": "https://esm.sh/@lezer/lr@1.4.1?external=@lezer/common",
-                    "@lezer/html": "https://esm.sh/@lezer/html@1.3.10?external=@lezer/common,@lezer/lr,@lezer/highlight",
-                    "@lezer/css": "https://esm.sh/@lezer/css@1.1.8?external=@lezer/common,@lezer/lr,@lezer/highlight",
-                    "@lezer/javascript": "https://esm.sh/@lezer/javascript@1.4.17?external=@lezer/common,@lezer/lr,@lezer/highlight",
-                    "@lezer/xml": "https://esm.sh/@lezer/xml@1.0.5?external=@lezer/common,@lezer/lr,@lezer/highlight",
-                    "prettier/standalone": "https://esm.sh/prettier@3.2.5/standalone",
-                    "prettier/plugins/babel": "https://esm.sh/prettier@3.2.5/plugins/babel",
-                    "prettier/plugins/estree": "https://esm.sh/prettier@3.2.5/plugins/estree",
-                    "prettier/plugins/html": "https://esm.sh/prettier@3.2.5/plugins/html",
-                    "prettier/plugins/postcss": "https://esm.sh/prettier@3.2.5/plugins/postcss"
-                }
-            }
-        </script>
-    </head>
-    <body>
-        <section id="view-signin" class="view">
-            <div class="signin-box">
-                <h1>Web Code Editor & AI Reading</h1>
-                <p class="muted">Sign in to edit projects.</p>
-                <button id="btn-pat-signin" class="primary">
-                    Paste a token
-                </button>
-                <button id="btn-device-signin">
-                    Sign in with GitHub (device flow)
-                </button>
-                <div id="pat-form" hidden>
-                    <input
-                        id="pat-input"
-                        type="password"
-                        placeholder="ghp_… or github_pat_…"
-                        autocomplete="off"
-                    />
-                    <button id="btn-pat-save" class="primary">
-                        Use this token
-                    </button>
-                    <p class="muted small">
-                        Fine-grained token with
-                        <b>Contents: Read &amp; Write</b> on this repo only.
-                    </p>
-                </div>
-                <div id="device-box" hidden>
-                    <p>
-                        Open
-                        <a
-                            href="https://github.com/login/device"
-                            target="_blank"
-                            rel="noopener"
-                            >github.com/login/device</a
-                        >
-                    </p>
-                    <p>
-                        Enter code:
-                        <strong id="device-code" class="code-big"></strong>
-                    </p>
-                    <p id="device-status" class="muted"></p>
-                </div>
-                <p id="signin-error" class="error" hidden></p>
-            </div>
-        </section>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#0d1117">
+<title>Web Code Editor & AI Reading</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{
+  "imports": {
+    "@codemirror/state": "https://esm.sh/@codemirror/state@6.4.1",
+    "@codemirror/view": "https://esm.sh/@codemirror/view@6.34.0?external=@codemirror/state",
+    "@codemirror/language": "https://esm.sh/@codemirror/language@6.10.2?external=@codemirror/state,@codemirror/view,@lezer/common,@lezer/highlight,@lezer/lr",
+    "@codemirror/commands": "https://esm.sh/@codemirror/commands@6.6.0?external=@codemirror/state,@codemirror/view,@codemirror/language",
+    "@codemirror/search": "https://esm.sh/@codemirror/search@6.5.6?external=@codemirror/state,@codemirror/view",
+    "@codemirror/lang-html": "https://esm.sh/@codemirror/lang-html@6.4.9?external=@codemirror/state,@codemirror/view,@codemirror/language,@codemirror/lang-css,@codemirror/lang-javascript,@lezer/common,@lezer/highlight,@lezer/html",
+    "@codemirror/lang-css": "https://esm.sh/@codemirror/lang-css@6.3.0?external=@codemirror/state,@codemirror/view,@codemirror/language,@lezer/common,@lezer/highlight,@lezer/css",
+    "@codemirror/lang-javascript": "https://esm.sh/@codemirror/lang-javascript@6.2.2?external=@codemirror/state,@codemirror/view,@codemirror/language,@lezer/common,@lezer/highlight,@lezer/javascript",
+    "@codemirror/lang-xml": "https://esm.sh/@codemirror/lang-xml@6.1.0?external=@codemirror/state,@codemirror/view,@codemirror/language,@lezer/common,@lezer/highlight,@lezer/xml",
+    "@codemirror/theme-one-dark": "https://esm.sh/@codemirror/theme-one-dark@6.1.2?external=@codemirror/state,@codemirror/view,@codemirror/language,@lezer/highlight",
+    "@lezer/common": "https://esm.sh/@lezer/common@1.2.1",
+    "@lezer/highlight": "https://esm.sh/@lezer/highlight@1.2.0?external=@lezer/common",
+    "@lezer/lr": "https://esm.sh/@lezer/lr@1.4.1?external=@lezer/common",
+    "@lezer/html": "https://esm.sh/@lezer/html@1.3.10?external=@lezer/common,@lezer/lr,@lezer/highlight",
+    "@lezer/css": "https://esm.sh/@lezer/css@1.1.8?external=@lezer/common,@lezer/lr,@lezer/highlight",
+    "@lezer/javascript": "https://esm.sh/@lezer/javascript@1.4.17?external=@lezer/common,@lezer/lr,@lezer/highlight",
+    "@lezer/xml": "https://esm.sh/@lezer/xml@1.0.5?external=@lezer/common,@lezer/lr,@lezer/highlight",
+    "prettier/standalone": "https://esm.sh/prettier@3.2.5/standalone",
+    "prettier/plugins/babel": "https://esm.sh/prettier@3.2.5/plugins/babel",
+    "prettier/plugins/estree": "https://esm.sh/prettier@3.2.5/plugins/estree",
+    "prettier/plugins/html": "https://esm.sh/prettier@3.2.5/plugins/html",
+    "prettier/plugins/postcss": "https://esm.sh/prettier@3.2.5/plugins/postcss"
+  }
+}
+</script>
+</head>
+<body>
 
-        <section id="view-projects" class="view" hidden>
-            <header class="bar">
-                <h1>Projects</h1>
-                <div class="bar-actions">
-                    <button id="btn-lock" title="Lock this device">🔓</button>
-                    <button id="btn-new-project" class="primary push-action">
-                        + New
-                    </button>
-                </div>
-            </header>
-            <div id="project-list" class="list"></div>
-            <footer class="bar-bottom">
-                <button id="btn-signout">Sign out</button>
-            </footer>
-        </section>
+<section id="view-signin" class="view">
+  <div class="signin-box">
+    <h1>Web Code Editor & AI Reading</h1>
+    <p class="muted">Sign in to edit projects.</p>
+    <button id="btn-pat-signin" class="primary">Paste a token</button>
+    <button id="btn-device-signin">Sign in with GitHub (device flow)</button>
+    <div id="pat-form" hidden>
+      <input id="pat-input" type="password" placeholder="ghp_… or github_pat_…" autocomplete="off">
+      <button id="btn-pat-save" class="primary">Use this token</button>
+      <p class="muted small">Fine-grained token with <b>Contents: Read &amp; Write</b> on this repo only.</p>
+    </div>
+    <div id="device-box" hidden>
+      <p>Open <a href="https://github.com/login/device" target="_blank" rel="noopener">github.com/login/device</a></p>
+      <p>Enter code: <strong id="device-code" class="code-big"></strong></p>
+      <p id="device-status" class="muted"></p>
+    </div>
+    <p id="signin-error" class="error" hidden></p>
+  </div>
+</section>
 
-        <section id="view-editor" class="view" hidden>
-            <header class="bar editor-bar">
-                <button id="btn-back" title="Back">←</button>
-                <button
-                    id="btn-toggle-files"
-                    title="Toggle Files"
-                    style="display: none"
-                >
-                    [>]
-                </button>
+<section id="view-projects" class="view" hidden>
+  <header class="bar">
+    <h1>Projects</h1>
+    <div class="bar-actions">
+      <button id="btn-lock" title="Lock this device">🔓</button>
+      <button id="btn-new-project" class="primary push-action">+ New</button>
+    </div>
+  </header>
+  <div id="project-list" class="list"></div>
+  <footer class="bar-bottom">
+    <button id="btn-signout">Sign out</button>
+  </footer>
+</section>
 
-                <span id="editor-title" class="title"></span>
-                <button id="btn-lock-editor" title="Lock Editor">🔓</button>
-                <button id="btn-mode" title="Toggle Read/Edit Mode">
-                    Edit
-                </button>
+<section id="view-editor" class="view" hidden>
+  <header class="bar editor-bar">
+    <button id="btn-back" title="Back">←</button>
+    <span id="editor-title" class="title"></span>
+    <button id="btn-lock-editor" title="Lock Editor">🔓</button>
+    <button id="btn-mode" title="Toggle Read/Edit Mode">Edit</button>
+    
+    <button id="btn-migrate" class="primary push-action" style="display:none; background:#d29922; border-color:#d29922;" title="Move HTML into HTML/ folder">Migrate</button>
+    <button id="btn-format-top" title="Format Document (Indent)">{ } Format</button>
+    
+    <button id="btn-quick-preview" title="Preview: Instant local test (unsaved code)">Preview</button>
+    <button id="btn-play" class="primary" title="Play: Open Live GitHub Pages (requires save & deploy)">▶</button>
+    
+    <button id="btn-save" class="push-action" title="Save to GitHub">Save</button>
+    <button id="btn-patch" title="Apply AI Patch">Patch</button>
+  </header>
+  <div class="editor-body">
+    <div id="file-tree-wrap">
+      <div class="tree-header">
+        <span>Files</span>
+        <button id="btn-add-file" class="push-action" title="Add .html, .css, or .js file">+</button>
+      </div>
+      <aside id="file-tree"></aside>
+    </div>
+    <div id="cm-host"></div>
+  </div>
+  <div id="toolbar" class="toolbar"></div>
+</section>
 
-                <button
-                    id="btn-migrate"
-                    class="primary push-action"
-                    style="
-                        display: none;
-                        background: #d29922;
-                        border-color: #d29922;
-                    "
-                    title="Move HTML into HTML/ folder"
-                >
-                    Migrate
-                </button>
-                <button id="btn-format-top" title="Format Document (Indent)">
-                    { } Format
-                </button>
+<div id="patch-drawer" hidden>
+  <header class="bar">
+    <span>Apply Patch</span>
+    <button id="btn-patch-close">×</button>
+  </header>
+  <textarea id="patch-input" placeholder="Paste ```patch blocks here…"></textarea>
+  <div id="patch-diff" class="diff"></div>
+  <div class="bar-bottom">
+    <button id="btn-patch-parse">Parse</button>
+    <button id="btn-patch-apply" class="primary push-action" disabled>Apply</button>
+  </div>
+</div>
 
-                <button
-                    id="btn-quick-preview"
-                    title="Preview: Instant local test (unsaved code)"
-                >
-                    Preview
-                </button>
-                <button
-                    id="btn-play"
-                    class="primary"
-                    title="Play: Open Live GitHub Pages (requires save & deploy)"
-                >
-                    ▶
-                </button>
+<div id="confirm-modal" class="modal-overlay" hidden>
+  <div class="modal-box">
+    <h2>Delete Project?</h2>
+    <p id="confirm-modal-text">Are you sure you want to delete this project? This will permanently delete all files from GitHub. This action cannot be undone.</p>
+    <div class="modal-actions">
+      <button id="btn-confirm-cancel">Cancel</button>
+      <button id="btn-confirm-ok" class="danger push-action">Delete</button>
+    </div>
+  </div>
+</div>
 
-                <button
-                    id="btn-save"
-                    class="push-action"
-                    title="Save to GitHub"
-                >
-                    Save
-                </button>
-                <button id="btn-patch" title="Apply AI Patch">Patch</button>
-            </header>
-            <div class="editor-body">
-                <div id="file-tree-wrap">
-                    <div class="tree-header">
-                        <span>Files</span>
-                        <button
-                            id="btn-add-file"
-                            class="push-action"
-                            title="Add .html, .css, or .js file"
-                        >
-                            +
-                        </button>
-                    </div>
-                    <aside id="file-tree"></aside>
-                </div>
-                <div id="cm-host"></div>
-            </div>
-            <div id="toolbar" class="toolbar"></div>
-        </section>
+<!-- THE DEPLOY OVERLAY -->
+<div id="deploy-overlay" class="deploy-overlay" hidden>
+  <div class="deploy-box">
+    <div id="deploy-spinner" class="spinner-large"></div>
+    <h2 id="deploy-title">Pushing to GitHub...</h2>
+    <p id="deploy-subtitle" class="muted">Saving your files.</p>
+    <div id="deploy-timer" class="deploy-timer" hidden>120s</div>
+    <div id="deploy-success" class="deploy-success" hidden>
+      <button id="btn-deploy-refresh" class="primary">Refresh Page</button>
+    </div>
+  </div>
+</div>
 
-        <div id="patch-drawer" hidden>
-            <header class="bar">
-                <span>Apply Patch</span>
-                <button id="btn-patch-close">×</button>
-            </header>
-            <textarea
-                id="patch-input"
-                placeholder="Paste ```patch blocks here…"
-            ></textarea>
-            <div id="patch-diff" class="diff"></div>
-            <div class="bar-bottom">
-                <button id="btn-patch-parse">Parse</button>
-                <button
-                    id="btn-patch-apply"
-                    class="primary push-action"
-                    disabled
-                >
-                    Apply
-                </button>
-            </div>
-        </div>
-
-        <div id="confirm-modal" class="modal-overlay" hidden>
-            <div class="modal-box">
-                <h2>Delete Project?</h2>
-                <p id="confirm-modal-text">
-                    Are you sure you want to delete this project? This will
-                    permanently delete all files from GitHub. This action cannot
-                    be undone.
-                </p>
-                <div class="modal-actions">
-                    <button id="btn-confirm-cancel">Cancel</button>
-                    <button id="btn-confirm-ok" class="danger push-action">
-                        Delete
-                    </button>
-                </div>
-            </div>
-        </div>
-
-        <div id="deploy-overlay" class="deploy-overlay" hidden>
-            <div class="deploy-box">
-                <div id="deploy-spinner" class="spinner-large"></div>
-                <h2 id="deploy-title">Pushing to GitHub...</h2>
-                <p id="deploy-subtitle" class="muted">Saving your files.</p>
-                <div id="deploy-timer" class="deploy-timer" hidden>120s</div>
-                <div id="deploy-success" class="deploy-success" hidden>
-                    <button id="btn-deploy-refresh" class="primary">
-                        Refresh Page
-                    </button>
-                </div>
-            </div>
-        </div>
-
-        <div id="toast" class="toast" hidden></div>
-        <script type="module" src="app.js"></script>
-    </body>
+<div id="toast" class="toast" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
 </html>
