@@ -236,15 +236,24 @@ export class EditorSession {
   }
 
   renderTree() {
-    const paths = [...this.states.keys()].sort();
+    const paths = [...this.states.keys()].sort((a, b) => a.localeCompare(b));
     const groups = {};
 
     for (const p of paths) {
+      const lower = p.toLowerCase();
       let group;
       if (p.includes("/")) {
-        group = p.slice(0, p.lastIndexOf("/")) + "/";
-      } else if (p.endsWith(".html") || p.endsWith(".htm")) {
+        const dir = p.slice(0, p.lastIndexOf("/")) + "/";
+        if (dir.toLowerCase() === "css/") group = "CSS/";
+        else if (dir.toLowerCase() === "js/") group = "JS/";
+        else if (dir.toLowerCase() === "html/") group = "HTML/";
+        else group = dir;
+      } else if (lower.endsWith(".html") || lower.endsWith(".htm")) {
         group = "HTML/";
+      } else if (lower.endsWith(".css")) {
+        group = "CSS/";
+      } else if (lower.endsWith(".js") || lower.endsWith(".mjs")) {
+        group = "JS/";
       } else {
         group = "ROOT/";
       }
@@ -268,17 +277,19 @@ export class EditorSession {
       return `<div class="file${active}" data-path="${f}"><span class="fname">${name}${dirty}</span>${delBtn}</div>`;
     };
 
+    const priority = ["HTML/", "CSS/", "JS/", "ROOT/"];
     const orderedGroups = Object.keys(groups).sort((a, b) => {
-      if (a === "HTML/") return -1;
-      if (b === "HTML/") return 1;
-      if (a === "ROOT/") return -1;
-      if (b === "ROOT/") return 1;
+      const ia = priority.indexOf(a);
+      const ib = priority.indexOf(b);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
       return a.localeCompare(b);
     });
 
     for (const dir of orderedGroups) {
-      const isDeletableFolder = dir !== "HTML/" && dir !== "ROOT/";
-      const folderDelBtn = isDeletableFolder
+      const isCategory = dir === "HTML/" || dir === "CSS/" || dir === "JS/" || dir === "ROOT/";
+      const folderDelBtn = !isCategory
         ? `<button class="del-folder" data-del-folder="${dir}" title="Delete folder and its files">×</button>`
         : "";
       html.push(`<div class="group"><span>${dir}</span>${folderDelBtn}</div>`);
