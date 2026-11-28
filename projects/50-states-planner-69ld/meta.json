@@ -35,6 +35,10 @@
     {
       "path": "deepseek-chat-data.txt",
       "type": "text"
+    },
+    {
+      "path": "all-original-files",
+      "type": "text"
     }
   ]
 }

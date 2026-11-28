@@ -1,0 +1,1705 @@
+import { EditorSession } from "./editor.js";
+import { parsePatch, applyPatch, buildSource, buildAIInstructions } from "./patch.js";
+
+const CLIENT_ID = "REPLACE_WITH_YOUR_OAUTH_APP_CLIENT_ID"; 
+const REPO = location.hostname.split(".")[0] + "/" + location.pathname.split("/")[1];
+const OWNER = REPO.split("/")[0];
+const NAME = REPO.split("/")[1];
+const BRANCH = "main";
+const PAGES_BASE = `https://${OWNER}.github.io/${NAME}`;
+
+const LK = "gh_token";
+const LK_LOCK = "gh_locked";
+
+const S = {
+  token: localStorage.getItem(LK) || null,
+  project: null,   
+  manifest: null,
+  manifestSha: null,
+  session: null,   
+};
+
+let isDeploying = false;
+
+const $ = (id) => document.getElementById(id);
+const show = (el) => el.removeAttribute("hidden");
+const hide = (el) => el.setAttribute("hidden", "");
+
+let toastTimeout;
+const toast = (msg, type = "", persistent = false) => {
+  const t = $("toast");
+  clearTimeout(toastTimeout);
+  t.innerHTML = type === "loading" ? `<div class="spinner"></div> <span>${msg}</span>` : msg;
+  t.className = "toast " + type;
+  show(t);
+  if (!persistent) toastTimeout = setTimeout(() => hide(t), 4000);
+};
+const showErr = (msg) => { const e = $("signin-error"); e.textContent = msg; show(e); };
+
+let confirmCallback = null;
+function openConfirm(text, callback) {
+  $("confirm-modal-text").textContent = text;
+  confirmCallback = callback;
+  show($("confirm-modal"));
+}
+$("btn-confirm-cancel").onclick = () => { hide($("confirm-modal")); confirmCallback = null; };
+$("btn-confirm-ok").onclick = () => { 
+  hide($("confirm-modal")); 
+  if (confirmCallback) confirmCallback();
+  confirmCallback = null;
+};
+
+async function gh(path, opts = {}) {
+  const res = await fetch(`https://api.github.com${path}`, {
+    ...opts,
+    headers: {
+      "Accept": "application/vnd.github+json",
+      "Authorization": `Bearer ${S.token}`,
+      ...(opts.headers || {}),
+    },
+  });
+  if (res.status === 401) { signOut(); throw new Error("Unauthorized — sign in again."); }
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`GitHub ${res.status}: ${text.slice(0, 200)}`);
+  }
+  if (res.status === 204) return null;
+  return res.json();
+}
+
+async function getFile(path) {
+  try {
+    const d = await gh(`/repos/${REPO}/contents/${path}?ref=${BRANCH}`);
+    return { path, sha: d.sha, content: decodeURIComponent(escape(atob(d.content.replace(/\n/g, "")))) };
+  } catch (e) {
+    if (String(e.message).includes("404")) return null;
+    throw e;
+  }
+}
+
+async function commitFiles(changes, message) {
+  if (!changes.length) return null;
+  const refData = await gh(`/repos/${REPO}/git/ref/heads/${BRANCH}`);
+  const parentSha = refData.object.sha;
+  const parentCommit = await gh(`/repos/${REPO}/git/commits/${parentSha}`);
+
+  const treeItems = [];
+  for (const c of changes) {
+    if (c.content === null) {
+      treeItems.push({ path: c.path, mode: "100644", type: "blob", sha: null });
+    } else {
+      const blob = await gh(`/repos/${REPO}/git/blobs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: c.content, encoding: "utf-8" }),
+      });
+      treeItems.push({ path: c.path, mode: "100644", type: "blob", sha: blob.sha });
+    }
+  }
+  const tree = await gh(`/repos/${REPO}/git/trees`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ base_tree: parentCommit.tree.sha, tree: treeItems }),
+  });
+  const commit = await gh(`/repos/${REPO}/git/commits`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ message, tree: tree.sha, parents: [parentSha] }),
+  });
+  await gh(`/repos/${REPO}/git/refs/heads/${BRANCH}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sha: commit.sha }),
+  });
+  return commit.sha;
+}
+
+function signOut() {
+  S.token = null;
+  localStorage.removeItem(LK);
+  location.reload();
+}
+
+async function usePat(pat) {
+  S.token = pat;
+  const r = await fetch("https://api.github.com/user", {
+    headers: { Authorization: `Bearer ${pat}`, Accept: "application/vnd.github+json" },
+  });
+  if (!r.ok) { showErr("Token rejected by GitHub."); S.token = null; return; }
+  localStorage.setItem(LK, pat);
+  location.reload();
+}
+
+async function startDeviceFlow() {
+  if (!CLIENT_ID || CLIENT_ID.startsWith("REPLACE_")) {
+    showErr("Device flow needs a CLIENT_ID constant in app.js. Use PAT paste instead.");
+    return;
+  }
+  hide($("pat-form"));
+  show($("device-box"));
+  $("device-status").textContent = "Requesting code…";
+  try {
+    const r = await fetch("https://cors.isomorphic-git.org/https://github.com/login/device/code", {
+      method: "POST",
+      headers: { "Accept": "application/json" },
+      body: new URLSearchParams({ client_id: CLIENT_ID, scope: "repo" }),
+    });
+    const d = await r.json();
+    if (!d.device_code) throw new Error(d.error_description || "No device code");
+    $("device-code").textContent = d.user_code;
+    $("device-status").textContent = "Waiting for approval…";
+    const interval = (d.interval || 5) * 1000;
+    const deadline = Date.now() + (d.expires_in || 900) * 1000;
+    while (Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, interval));
+      const tr = await fetch("https://cors.isomorphic-git.org/https://github.com/login/oauth/access_token", {
+        method: "POST",
+        headers: { "Accept": "application/json" },
+        body: new URLSearchParams({
+          client_id: CLIENT_ID,
+          device_code: d.device_code,
+          grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+        }),
+      });
+      const td = await tr.json();
+      if (td.access_token) return usePat(td.access_token);
+      if (td.error === "authorization_pending") continue;
+      if (td.error === "slow_down") { await new Promise(r => setTimeout(r, 5000)); continue; }
+      throw new Error(td.error_description || td.error);
+    }
+    throw new Error("Code expired");
+  } catch (e) {
+    showErr(e.message);
+  }
+}
+
+function isLocked() { return localStorage.getItem(LK_LOCK) === "1"; }
+function setLocked(v) {
+  localStorage.setItem(LK_LOCK, v ? "1" : "0");
+  document.body.classList.toggle("locked", v);
+  $("btn-lock").textContent = v ? "🔒" : "🔓";
+  $("btn-lock-editor").textContent = v ? "🔒" : "🔓";
+  if (S.session) S.session.setReadOnly(v || S.session.mode === "ro");
+}
+
+function showDeployOverlay(title, subtitle) {
+  isDeploying = true;
+  document.querySelectorAll("button").forEach(b => b.disabled = true);
+  
+  $("deploy-spinner").hidden = false;
+  $("deploy-timer").hidden = true;
+  $("deploy-success").hidden = true;
+  
+  $("deploy-title").textContent = title;
+  $("deploy-subtitle").textContent = subtitle;
+  show($("deploy-overlay"));
+}
+
+async function startDeployProcess(projectId) {
+  showDeployOverlay("Pushing to GitHub...", "Committing files to your repository.");
+  await new Promise(r => setTimeout(r, 800));
+
+  $("deploy-title").textContent = "Building on GitHub Pages...";
+  $("deploy-subtitle").textContent = "Waiting for the live site to update.";
+  $("deploy-spinner").hidden = true;
+  $("deploy-timer").hidden = false;
+  
+  let seconds = 120;
+  $("deploy-timer").textContent = `${seconds}s`;
+  
+  let timerDone = false;
+  const countdown = setInterval(() => {
+    if (timerDone) return;
+    seconds--;
+    if (seconds > 0) {
+      $("deploy-timer").textContent = `${seconds}s`;
+    } else {
+      $("deploy-timer").textContent = "Wait...";
+      $("deploy-subtitle").textContent = "Taking longer than usual, but still building...";
+      clearInterval(countdown);
+    }
+  }, 1000);
+
+  try {
+    let built = false;
+    for (let i = 0; i < 24; i++) { 
+      const b = await gh(`/repos/${REPO}/pages/builds/latest`).catch(() => null);
+      
+      if (b?.status === "built") { built = true; break; }
+      if (b?.status === "errored") { throw new Error("Deploy failed. Check GitHub Actions."); }
+      await new Promise(r => setTimeout(r, 5000));
+    }
+    
+    timerDone = true;
+    clearInterval(countdown);
+    
+    if (built) {
+      $("deploy-title").textContent = "✅ Website Updated!";
+      $("deploy-subtitle").textContent = "Your changes are now live.";
+    } else {
+      $("deploy-title").textContent = "Still Building...";
+      $("deploy-subtitle").textContent = "GitHub is taking a long time, but your code is saved.";
+    }
+  } catch (e) {
+    timerDone = true;
+    clearInterval(countdown);
+    $("deploy-title").textContent = "Deploy Issue";
+    $("deploy-subtitle").textContent = e.message;
+  } finally {
+    $("deploy-timer").hidden = true;
+    $("deploy-success").hidden = false;
+    document.querySelectorAll("button").forEach(b => b.disabled = false);
+  }
+}
+
+$("btn-deploy-refresh").onclick = () => {
+  window.location.reload();
+};
+
+function route() {
+  if (!S.token) { show($("view-signin")); hide($("view-projects")); hide($("view-editor")); return; }
+  const hash = location.hash;
+  if (hash.startsWith("#/p/")) {
+    openProject(hash.slice(4));
+  } else {
+    closeEditor();
+    showProjects();
+  }
+}
+window.addEventListener("hashchange", route);
+
+async function showProjects() {
+  hide($("view-signin")); hide($("view-editor")); show($("view-projects"));
+  $("project-list").innerHTML = "<p class='muted' style='padding:12px'>Loading…</p>";
+  try {
+    const m = await getFile("manifest.json");
+    if (!m) {
+      $("project-list").innerHTML = "<p class='muted' style='padding:12px'>No projects yet. Tap + New.</p>";
+      S.manifest = { projects: [] };
+      S.manifestSha = null;
+      return;
+    }
+    S.manifest = JSON.parse(m.content);
+    S.manifestSha = m.sha;
+    renderProjects();
+  } catch (e) {
+    $("project-list").innerHTML = `<p class='error' style='padding:12px'>${e.message}</p>`;
+  }
+}
+
+function renderProjects() {
+  const list = $("project-list");
+  if (!S.manifest.projects.length) {
+    list.innerHTML = "<p class='muted' style='padding:12px'>No projects yet. Tap + New.</p>";
+    return;
+  }
+  list.innerHTML = S.manifest.projects.map(p => `
+    <div class="card" data-id="${p.id}">
+      <h3>${escapeHtml(p.name)}</h3>
+      <div class="muted small">${p.id}</div>
+      <div class="actions">
+        <button data-act="edit">Edit</button>
+        <button data-act="preview">Live Preview</button>
+        <button data-act="copy-src">Copy source URL</button>
+        <button data-act="copy-ai">Copy AI instructions</button>
+        <button data-act="delete" class="danger push-action">Delete</button>
+      </div>
+    </div>
+  `).join("");
+  list.querySelectorAll(".card").forEach(card => {
+    const id = card.dataset.id;
+    const p = S.manifest.projects.find(x => x.id === id);
+    card.querySelector('[data-act=edit]').onclick = () => location.hash = `#/p/${id}`;
+    card.querySelector('[data-act=preview]').onclick = () => window.open(`${PAGES_BASE}/projects/${id}/?v=${Date.now()}`, "_blank");
+    card.querySelector('[data-act=copy-src]').onclick = () => {
+      navigator.clipboard.writeText(`${PAGES_BASE}/projects/${id}/source.txt`);
+      toast("Source URL copied", "ok");
+    };
+    card.querySelector('[data-act=copy-ai]').onclick = async () => {
+      const src = `${PAGES_BASE}/projects/${id}/source.txt`;
+      const prev = `${PAGES_BASE}/projects/${id}/`;
+      try {
+        const generic = await (await fetch("ai-instructions.txt")).text();
+        const filled = generic.replaceAll("{SOURCE_URL}", src).replaceAll("{PREVIEW_URL}", prev);
+        await navigator.clipboard.writeText(filled);
+        toast("AI instructions copied", "ok");
+      } catch {
+        await navigator.clipboard.writeText(`Read source: ${src}\nPreview: ${prev}`);
+        toast("URLs copied", "ok");
+      }
+    };
+    card.querySelector('[data-act=delete]').onclick = () => {
+      openConfirm(`Are you sure you want to delete "${p.name}"? All files will be permanently removed from GitHub.`, () => deleteProject(id));
+    };
+    if (isDeploying) {
+        card.querySelectorAll("button").forEach(b => b.disabled = true);
+    }
+  });
+}
+
+async function deleteProject(id) {
+  if (isDeploying) return;
+  const p = S.manifest.projects.find(x => x.id === id);
+  if (!p) return;
+  
+  showDeployOverlay("Deleting Project...", "Removing files from GitHub.");
+  try {
+    const changes = [];
+    const metaFile = await getFile(`projects/${id}/meta.json`);
+    if (metaFile) {
+      const meta = JSON.parse(metaFile.content);
+      for (const f of meta.files) {
+        changes.push({ path: `projects/${id}/${f.path}`, content: null });
+      }
+    }
+    
+    changes.push({ path: `projects/${id}/meta.json`, content: null });
+    changes.push({ path: `projects/${id}/source.txt`, content: null });
+    
+    const newManifest = {
+      ...S.manifest,
+      updatedAt: new Date().toISOString(),
+      projects: S.manifest.projects.filter(x => x.id !== id)
+    };
+    S.manifest = newManifest;
+    renderProjects(); 
+    
+    changes.push({ path: "manifest.json", content: JSON.stringify(newManifest, null, 2) });
+    await commitFiles(changes, `Delete project ${id}`);
+    
+    await startDeployProcess(id);
+  } catch (e) {
+    hide($("deploy-overlay"));
+    isDeploying = false;
+    toast("Delete failed: " + e.message, "err");
+    await showProjects();
+  }
+}
+
+async function newProject() {
+  if (isDeploying) return;
+  const name = prompt("Project name:");
+  if (!name) return;
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const id = `${slug}-${Math.random().toString(36).slice(2, 6)}`;
+  const folder = `projects/${id}`;
+  
+  const meta = {
+    version: 1, id, name, entry: "HTML/index.html",
+    files: [
+      { path: "HTML/index.html", type: "html" },
+      { path: "CSS/style.css", type: "css" },
+      { path: "JS/app.js", type: "js" },
+    ],
+  };
+  
+  const html = `<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<link rel="stylesheet" href="../CSS/style.css">\n</head>\n<body>\n<h1>${escapeHtml(name)}</h1>\n<script src="../JS/app.js"><\/script>\n</body>\n</html>\n`;
+  const css = `body{font-family:system-ui;background:#111;color:#eee;padding:2rem}\n`;
+  const js = `console.log("${escapeHtml(name)} ready");\n`;
+  
+  const source = buildSource({ name, id, entry: "HTML/index.html" }, meta.files.map(f => ({
+    path: f.path,
+    content: f.path === "HTML/index.html" ? html : f.path === "CSS/style.css" ? css : js,
+  })));
+  
+  const newManifest = {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    projects: [...(S.manifest?.projects || []), { id, name, folder, entry: "HTML/index.html", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }],
+  };
+  S.manifest = newManifest;
+  renderProjects(); 
+  
+  showDeployOverlay("Creating Project...", "Pushing new files to GitHub.");
+  try {
+    await commitFiles([
+      { path: `${folder}/meta.json`, content: JSON.stringify(meta, null, 2) },
+      { path: `${folder}/HTML/index.html`, content: html },
+      { path: `${folder}/CSS/style.css`, content: css },
+      { path: `${folder}/JS/app.js`, content: js },
+      { path: `${folder}/source.txt`, content: source },
+      { path: "manifest.json", content: JSON.stringify(newManifest, null, 2) },
+    ], `Create project ${id}`);
+    
+    await startDeployProcess(id);
+  } catch (e) {
+    hide($("deploy-overlay"));
+    isDeploying = false;
+    toast("Create failed: " + e.message, "err");
+    await showProjects();
+  }
+}
+
+async function openProject(id) {
+  hide($("view-signin")); hide($("view-projects")); show($("view-editor"));
+  $("editor-title").textContent = "Loading…";
+  try {
+    const metaFile = await getFile(`projects/${id}/meta.json`);
+    if (!metaFile) throw new Error("Project not found");
+    const meta = JSON.parse(metaFile.content);
+    const files = [];
+    for (const f of meta.files) {
+      const file = await getFile(`projects/${id}/${f.path}`);
+      if (file) files.push({ ...file, path: f.path, type: f.type });
+    }
+    S.project = { id, ...meta, files, metaSha: metaFile.sha };
+    $("editor-title").textContent = meta.name;
+    
+    if (S.project.entry === "index.html") {
+        $("btn-migrate").style.display = "block";
+    } else {
+        $("btn-migrate").style.display = "none";
+    }
+
+    // Get the last edited file for this project
+    const lastFile = localStorage.getItem(`lastFile_${id}`);
+
+    if (!S.session) S.session = new EditorSession({
+      host: $("cm-host"),
+      tree: $("file-tree"),
+      toolbar: $("toolbar"),
+      onSave: saveProject,
+      onPlay: playProject,
+      onQuickPreview: quickPreview,
+      onPatch: openPatch,
+      onModeChange: (mode) => { 
+        const btn = $("btn-mode");
+        if (mode === "ro") {
+          btn.textContent = "👁 Read-Only";
+          btn.className = "mode-read";
+          document.body.classList.add("read-mode");
+        } else {
+          btn.textContent = "✏️ Editing";
+          btn.className = "mode-edit";
+          document.body.classList.remove("read-mode");
+        }
+      },
+      getLocked: isLocked,
+    });
+    
+    // Pass the last edited file to the session loader
+    S.session.load(S.project, lastFile);
+    setLocked(isLocked());
+  } catch (e) {
+    $("editor-title").textContent = "Error";
+    toast(e.message, "err");
+  }
+}
+
+function closeEditor() {
+  if (S.session) { S.session.destroy(); S.session = null; }
+  S.project = null;
+}
+
+async function migrateProject() {
+    if (isDeploying) return;
+    if (!S.project || !S.session) return;
+    const html = S.session.getContent("index.html");
+    if (!html) return toast("index.html not found", "err");
+    
+    let newHtml = html.replace(/href="css\//g, 'href="../CSS/').replace(/href="CSS\//g, 'href="../CSS/');
+    newHtml = newHtml.replace(/src="js\//g, 'src="../JS/').replace(/src="JS\//g, 'src="../JS/');
+    
+    S.session.updateFile("HTML/index.html", newHtml);
+    S.session.deleteFile("index.html");
+    S.project.entry = "HTML/index.html";
+    
+    $("btn-migrate").style.display = "none";
+    await saveProject();
+}
+
+async function saveProject() {
+  if (isDeploying) return;
+  if (isLocked()) return toast("Locked", "err");
+  if (!S.project || !S.session) return;
+  
+  const id = S.project.id;
+  const folder = `projects/${id}`;
+  const changed = S.session.getChangedFiles();
+  if (!changed.length) return toast("Nothing to save");
+  
+  const fileList = S.session.getFileList();
+  const meta = {
+    version: 1, id, name: S.project.name, entry: S.project.entry,
+    files: fileList.map(f => ({ path: f.path, type: f.type })),
+  };
+  const source = buildSource({ name: S.project.name, id, entry: S.project.entry },
+    fileList.map(f => ({ path: f.path, content: S.session.getContent(f.path) })));
+  
+  const newManifest = {
+    ...S.manifest,
+    updatedAt: new Date().toISOString(),
+    projects: S.manifest.projects.map(p => p.id === id ? { ...p, updatedAt: new Date().toISOString() } : p),
+  };
+  S.manifest = newManifest;
+  
+  const changes = changed.map(c => ({ path: `${folder}/${c.path}`, content: c.content }));
+  changes.push({ path: `${folder}/source.txt`, content: source });
+  changes.push({ path: `${folder}/meta.json`, content: JSON.stringify(meta, null, 2) });
+  changes.push({ path: "manifest.json", content: JSON.stringify(newManifest, null, 2) });
+  
+  showDeployOverlay("Pushing to GitHub...", "Saving your code to the repository.");
+  
+  try {
+    await commitFiles(changes, `Update ${id}: ${changed.map(c => c.path).join(", ")}`);
+    S.session.markSaved();
+    await startDeployProcess(id);
+  } catch (e) {
+    hide($("deploy-overlay"));
+    isDeploying = false;
+    toast("Save failed: " + e.message, "err");
+  }
+}
+
+function playProject() {
+  if (!S.project) return;
+  window.open(`${PAGES_BASE}/projects/${S.project.id}/?v=${Date.now()}`, "_blank");
+}
+
+function quickPreview() {
+  if (!S.project || !S.session) return;
+  const files = S.session.getFileList().map(f => ({ path: f.path, content: S.session.getContent(f.path) }));
+  const html = composeHtml(S.project.entry, files);
+  const blob = new Blob([html], { type: "text/html" });
+  window.open(URL.createObjectURL(blob), "_blank");
+}
+
+function composeHtml(entry, files) {
+  const byPath = Object.fromEntries(files.map(f => [f.path, f.content]));
+  let html = byPath[entry] || "";
+  html = html.replace(/<link[^>]*href=["']([^"']+\.css)["'][^>]*>/gi, (m, href) => {
+    let clean = href.replace(/^\.\//, '').replace(/^\.\.\//, '');
+    const match = files.find(f => f.path === clean || f.path.endsWith('/' + clean) || f.path.endsWith(clean));
+    return match ? `<style>\n${match.content}\n</style>` : m;
+  });
+  html = html.replace(/<script[^>]*src=["']([^"']+\.js)["'][^>]*><\/script>/gi, (m, src) => {
+    let clean = src.replace(/^\.\//, '').replace(/^\.\.\//, '');
+    const match = files.find(f => f.path === clean || f.path.endsWith('/' + clean) || f.path.endsWith(clean));
+    return match ? `<script>\n${match.content}\n</script>` : m;
+  });
+  return html;
+}
+
+let patchPreview = null;
+function openPatch() {
+  if (isLocked()) return toast("Locked", "err");
+  $("patch-input").value = "";
+  $("patch-diff").innerHTML = "";
+  $("btn-patch-apply").disabled = true;
+  patchPreview = null;
+  show($("patch-drawer"));
+}
+function closePatch() { hide($("patch-drawer")); }
+
+function parseAndPreviewPatch() {
+  const text = $("patch-input").value;
+  try {
+    const blocks = parsePatch(text);
+    const files = S.session.getFileList().map(f => ({ path: f.path, content: S.session.getContent(f.path) }));
+    const result = applyPatch(files, blocks, { dryRun: true });
+    patchPreview = result;
+    renderDiff(result.changes);
+    $("btn-patch-apply").disabled = false;
+  } catch (e) {
+    $("patch-diff").innerHTML = `<p class="error">${escapeHtml(e.message)}</p>`;
+    $("btn-patch-apply").disabled = true;
+    patchPreview = null;
+  }
+}
+
+function renderDiff(changes) {
+  const out = [];
+  for (const c of changes) {
+    out.push(`<div class="hdr">${escapeHtml(c.path)} — ${c.op}</div>`);
+    if (c.op === "delete") { out.push(`<div class="del">(file deleted)</div>`); continue; }
+    const newLines = (c.newContent ?? "").split("\n");
+    if (c.op === "full") {
+      out.push(`<div class="add">+ (whole file replaced, ${newLines.length} lines)</div>`);
+    } else {
+      for (const line of (c.search || "").split("\n")) out.push(`<div class="del">- ${escapeHtml(line)}</div>`);
+      for (const line of (c.replace || "").split("\n")) out.push(`<div class="add">+ ${escapeHtml(line)}</div>`);
+    }
+  }
+  $("patch-diff").innerHTML = out.join("");
+}
+
+async function applyPatchNow() {
+  if (!patchPreview) return;
+  try {
+    for (const ch of patchPreview.changes) {
+      if (ch.op === "delete") S.session.deleteFile(ch.path);
+      else S.session.updateFile(ch.path, ch.newContent);
+    }
+    closePatch();
+    await saveProject();
+  } catch (e) {
+    toast("Apply failed: " + e.message, "err");
+  }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+$("btn-pat-signin").onclick = () => { show($("pat-form")); $("pat-input").focus(); };
+$("btn-pat-save").onclick = () => usePat($("pat-input").value.trim());
+$("btn-device-signin").onclick = startDeviceFlow;
+$("btn-signout").onclick = signOut;
+$("btn-new-project").onclick = newProject;
+$("btn-back").onclick = () => { location.hash = ""; };
+$("btn-save").onclick = saveProject;
+$("btn-play").onclick = playProject;
+$("btn-quick-preview").onclick = quickPreview;
+$("btn-patch").onclick = openPatch;
+$("btn-patch-close").onclick = closePatch;
+$("btn-patch-parse").onclick = parseAndPreviewPatch;
+$("btn-patch-apply").onclick = applyPatchNow;
+$("btn-lock").onclick = () => setLocked(!isLocked());
+$("btn-lock-editor").onclick = () => setLocked(!isLocked());
+$("btn-mode").onclick = () => { if (S.session) S.session.toggleMode(); };
+$("btn-format-top").onclick = () => { if (S.session) S.session.formatDocument(); };
+$("btn-migrate").onclick = migrateProject;
+
+$("btn-toggle-files").onclick = () => {
+  const wrap = $("file-tree-wrap");
+  const isOpen = wrap.classList.toggle("open");
+  $("btn-toggle-files").textContent = isOpen ? "[<]" : "[>]";
+};
+
+$("btn-add-file").onclick = () => {
+  if (!S.project || !S.session) return;
+  if (isDeploying) return;
+  
+  const name = prompt("File name (e.g., about.html, theme.css, utils.js):");
+  if (!name) return;
+  
+  const lower = name.toLowerCase();
+  
+  // FIX: Strip any accidental folder paths the user might have typed
+  let baseName = name;
+  if (baseName.includes("/")) baseName = baseName.split("/").pop();
+  
+  let path = "";
+  if (lower.endsWith(".html")) path = "HTML/" + baseName;
+  else if (lower.endsWith(".css")) path = "CSS/" + baseName;
+  else if (lower.endsWith(".js")) path = "JS/" + baseName;
+  else return toast("Only .html, .css, and .js files are supported.", "err");
+
+  if (S.session.getFileList().find(f => f.path === path)) {
+      return toast("File already exists.", "err");
+  }
+
+  let content = "";
+  if (path.endsWith(".html")) content = `<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n</head>\n<body>\n\n</body>\n</html>\n`;
+  if (path.endsWith(".css")) content = `/* ${path} */\n`;
+  if (path.endsWith(".js")) content = `// ${path}\n`;
+
+  S.session.addFile(path, content);
+  toast("File created. Hit Save to push to GitHub.", "ok");
+};
+
+document.body.classList.toggle("locked", isLocked());
+$("btn-lock").textContent = isLocked() ? "🔒" : "🔓";
+$("btn-lock-editor").textContent = isLocked() ? "🔒" : "🔓";
+if (S.token) route(); else show($("view-signin"));
+
+import { EditorState, Compartment } from "@codemirror/state";
+import { EditorView, keymap, lineNumbers, highlightActiveLine } from "@codemirror/view";
+import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import { searchKeymap } from "@codemirror/search";
+import { foldGutter, codeFolding } from "@codemirror/language";
+import { html } from "@codemirror/lang-html";
+import { css as cssLang } from "@codemirror/lang-css";
+import { javascript } from "@codemirror/lang-javascript";
+import { xml } from "@codemirror/lang-xml";
+import { oneDark } from "@codemirror/theme-one-dark";
+
+import * as prettier from "prettier/standalone";
+import * as babelParser from "prettier/plugins/babel";
+import * as estreeParser from "prettier/plugins/estree";
+import * as htmlParser from "prettier/plugins/html";
+import * as postcssParser from "prettier/plugins/postcss";
+
+const langFor = (path) => {
+  const ext = path.split(".").pop().toLowerCase();
+  if (ext === "html" || ext === "htm") return html();
+  if (ext === "css") return cssLang();
+  if (ext === "js" || ext === "mjs") return javascript();
+  if (ext === "xml" || ext === "svg") return xml();
+  return [];
+};
+
+export class EditorSession {
+  constructor({ host, tree, toolbar, onSave, onPlay, onQuickPreview, onPatch, onModeChange, getLocked }) {
+    this.host = host;
+    this.tree = tree;
+    this.toolbar = toolbar;
+    this.onSave = onSave;
+    this.onPlay = onPlay;
+    this.onQuickPreview = onQuickPreview;
+    this.onPatch = onPatch;
+    this.onModeChange = onModeChange;
+    this.getLocked = getLocked;
+    this.mode = "ro";
+    this.readOnlyC = new Compartment();
+    this.activeFile = null;
+    this.states = new Map(); 
+    this.view = null;
+    this.modifier = null; 
+    this.searchState = null;
+    
+    if (!this.host.querySelector("#read-watermark")) {
+      const wm = document.createElement("div");
+      wm.id = "read-watermark";
+      wm.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>`;
+      this.host.appendChild(wm);
+    }
+
+    this.buildToolbar();
+  }
+
+  load(project, lastFile = null) {
+    this.project = project;
+    this.states.clear();
+    for (const f of project.files) {
+      this.states.set(f.path, { content: f.content, original: f.content, sha: f.sha, deleted: false });
+    }
+    
+    // Choose the file to open (last file if it exists, otherwise the first file)
+    const first = project.files[0];
+    const fileToOpen = (lastFile && this.states.has(lastFile)) ? lastFile : (first ? first.path : null);
+    
+    if (fileToOpen) this.openFile(fileToOpen);
+    this.renderTree();
+    this.setMode("ro");
+  }
+
+  setMode(mode) {
+    this.mode = mode;
+    this.onModeChange(mode);
+    this.applyReadOnly();
+  }
+  toggleMode() {
+    if (this.getLocked()) return;
+    this.setMode(this.mode === "ro" ? "edit" : "ro");
+  }
+  setReadOnly(ro) {
+    if (this.view) {
+      this.view.dispatch({ effects: this.readOnlyC.reconfigure(EditorState.readOnly.of(ro)) });
+    }
+  }
+  applyReadOnly() {
+    const ro = this.mode === "ro" || this.getLocked();
+    this.setReadOnly(ro);
+  }
+
+  ensureView() {
+    if (this.view) return;
+    this.view = new EditorView({
+      parent: this.host,
+      state: EditorState.create({
+        doc: "",
+        extensions: [
+          lineNumbers(),
+          foldGutter(),
+          highlightActiveLine(),
+          history(),
+          codeFolding(),
+          keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
+          oneDark,
+          this.readOnlyC.of(EditorState.readOnly.of(true)),
+          EditorView.updateListener.of(u => { this.onUpdate(u); }),
+          EditorView.theme({ "&": { height: "100%", fontSize: "14px" } }),
+        ],
+      }),
+    });
+  }
+
+  openFile(path) {
+    this.ensureView();
+    const entry = this.states.get(path);
+    if (!entry) return;
+    if (!entry.state) {
+      entry.state = EditorState.create({
+        doc: entry.content,
+        extensions: [
+          lineNumbers(),
+          foldGutter(),
+          highlightActiveLine(),
+          history(),
+          codeFolding(),
+          keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
+          oneDark,
+          langFor(path),
+          this.readOnlyC.of(EditorState.readOnly.of(this.mode === "ro" || this.getLocked())),
+          EditorView.updateListener.of(u => this.onUpdate(u)),
+          EditorView.theme({ "&": { height: "100%", fontSize: "14px" } }),
+        ],
+      });
+    }
+    this.view.setState(entry.state);
+    this.activeFile = path;
+    
+    // Remember this file for the next time the project is opened
+    if (this.project) localStorage.setItem(`lastFile_${this.project.id}`, path);
+    
+    this.renderTree();
+  }
+
+  onUpdate(u) {
+    if (u.docChanged && this.activeFile) {
+      const entry = this.states.get(this.activeFile);
+      if (entry) {
+        entry.content = u.state.doc.toString();
+        entry.state = u.state;
+      }
+      this.updateDirty();
+    }
+  }
+
+  renderTree() {
+    const paths = [...this.states.entries()].filter(([p, e]) => !e.deleted).map(([p]) => p).sort();
+    const rootFiles = [];
+    const folders = {};
+    
+    for (const p of paths) {
+      if (p.includes("/")) {
+        let dir = p.slice(0, p.lastIndexOf("/"));
+        
+        // FIX: Merge any case-insensitive folder duplicates (like js/ and JS/)
+        const lowerDir = dir.toLowerCase();
+        if (lowerDir === 'html' || lowerDir === 'css' || lowerDir === 'js') {
+           dir = dir.toUpperCase();
+        }
+        
+        (folders[dir] ||= []).push(p);
+      } else {
+        rootFiles.push(p);
+      }
+    }
+
+    const html = [];
+    const renderFile = (f) => {
+      const active = f === this.activeFile ? " active" : "";
+      const dirty = this.states.get(f)?.content !== this.states.get(f)?.original ? " ●" : "";
+      const name = f.includes("/") ? f.slice(f.lastIndexOf("/") + 1) : f;
+      return `<div class="file${active}" data-path="${f}">${name}${dirty}</div>`;
+    };
+
+    for (const f of rootFiles) html.push(renderFile(f));
+    for (const [dir, files] of Object.entries(folders)) {
+      html.push(`<div class="group">${dir}/</div>`);
+      for (const f of files) {
+        html.push(renderFile(f));
+      }
+    }
+
+    this.tree.innerHTML = html.join("");
+    this.tree.querySelectorAll(".file").forEach(el => {
+      el.onclick = () => { 
+        this.openFile(el.dataset.path); 
+        
+        const wrap = document.getElementById("file-tree-wrap");
+        if (wrap) wrap.classList.remove("open");
+        const btn = document.getElementById("btn-toggle-files");
+        if (btn) btn.textContent = "[>]";
+      };
+    });
+  }
+
+  updateDirty() {
+    this.renderTree();
+  }
+
+  buildToolbar() {
+    const tb = this.toolbar;
+    tb.innerHTML = "";
+    const add = (label, act, editOnly = false) => {
+      const b = document.createElement("button");
+      b.textContent = label;
+      if (editOnly) b.className = "edit-only";
+      b.onclick = () => { this.press(label, act); };
+      tb.appendChild(b);
+      return b;
+    };
+    const sep = () => { const s = document.createElement("div"); s.className = "sep"; tb.appendChild(s); };
+    
+    add("Ctrl", () => this.toggleModifier("ctrl"));
+    add("Shift", () => this.toggleModifier("shift"), true);
+    add("Tab", () => this.applyTab(), true);
+    sep();
+    add("←", () => this.arrow("left"));
+    add("↑", () => this.arrow("up"));
+    add("→", () => this.arrow("right"));
+    add("↓", () => this.arrow("down"));
+    sep();
+    add("Search", () => this.toggleSearch());
+    add("Undo", () => this.cmd("undo"), true);
+    add("Redo", () => this.cmd("redo"), true);
+    sep();
+    add("Copy", () => this.cmd("copy"));
+    add("Cut", () => this.cmd("cut"), true);
+    add("Paste", () => this.paste(), true);
+    add("All", () => this.cmd("selectAll"));
+    sep();
+    add("Format", () => this.formatDocument(), true); 
+    add("Save", () => this.onSave(), true); 
+    add("▶", () => this.onPlay());
+    add("👁", () => this.onQuickPreview());
+    add("Patch", () => this.onPatch(), true); 
+    add("A-", () => this.fontDelta(-1));
+    add("A+", () => this.fontDelta(+1));
+  }
+
+  async formatDocument() {
+    if (!this.activeFile) return;
+    const content = this.states.get(this.activeFile).content;
+    const ext = this.activeFile.split(".").pop().toLowerCase();
+    
+    let parser = "babel";
+    if (ext === "html") parser = "html";
+    if (ext === "css") parser = "css";
+
+    try {
+      const formatted = await prettier.format(content, {
+        parser,
+        plugins: [babelParser, estreeParser, htmlParser, postcssParser],
+        printWidth: 80,
+        tabWidth: 4,
+      });
+      this.updateFile(this.activeFile, formatted);
+      this.openFile(this.activeFile);
+    } catch (e) {
+      alert("Format failed: " + e.message);
+    }
+  }
+
+  press(label, act) {
+    const mod = this.modifier;
+    if (mod === "ctrl") {
+      this.modifier = null;
+      this.updateModUI();
+      if (act) act();
+      else this.handleCtrlCombo(label);
+      return;
+    }
+    if (mod === "shift") {
+      this.modifier = null;
+      this.updateModUI();
+      this.handleShift(label);
+      return;
+    }
+    act();
+  }
+
+  toggleModifier(which) {
+    this.modifier = this.modifier === which ? null : which;
+    this.updateModUI();
+  }
+
+  updateModUI() {
+    const btns = this.toolbar.querySelectorAll("button");
+    btns.forEach(b => {
+      const t = b.textContent.trim();
+      if (t === "Ctrl") b.classList.toggle("on", this.modifier === "ctrl");
+      if (t === "Shift") b.classList.toggle("on", this.modifier === "shift");
+    });
+  }
+
+  handleCtrlCombo(label) {
+    const combos = { All: "a", Copy: "c", Cut: "x", Paste: "v" };
+    const letter = combos[label];
+    if (!letter) return;
+    this.simulateKey(letter, { ctrlKey: true });
+  }
+
+  handleShift(label) {
+    if (label.length === 1) this.simulateKey(label.toLowerCase(), { shiftKey: true });
+    else if (label === "Tab") this.applyTab(true);
+    else if (label === "←" || label === "→") this.selectArrow(label === "←" ? "left" : "right");
+  }
+
+  simulateKey(key, mods) {
+    if (!this.view) return;
+    const ev = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...mods });
+    this.view.contentDOM.dispatchEvent(ev);
+  }
+
+  arrow(dir) {
+    if (!this.view) return;
+    const map = { left: "ArrowLeft", right: "ArrowRight", up: "ArrowUp", down: "ArrowDown" };
+    this.view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: map[dir], bubbles: true }));
+  }
+
+  selectArrow(dir) {
+    if (!this.view) return;
+    const key = dir === "left" ? "ArrowLeft" : "ArrowRight";
+    this.view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey: true, bubbles: true }));
+  }
+
+  applyTab(outdent = false) {
+    if (!this.view) return;
+    const { from, to } = this.view.state.selection.main;
+    const doc = this.view.state.doc;
+    const fromLine = doc.lineAt(from), toLine = doc.lineAt(to);
+    const multiLine = fromLine.number !== toLine.number;
+    if (!multiLine && !outdent) {
+      this.view.dispatch(this.view.state.replaceSelection("    "));
+      return;
+    }
+    const changes = [];
+    for (let n = fromLine.number; n <= toLine.number; n++) {
+      const line = doc.line(n);
+      if (outdent) {
+        if (line.text.startsWith("    ")) changes.push({ from: line.from, to: line.from + 4, insert: "" });
+        else if (line.text.startsWith("\t")) changes.push({ from: line.from, to: line.from + 1, insert: "" });
+      } else {
+        changes.push({ from: line.from, to: line.from, insert: "    " });
+      }
+    }
+    this.view.dispatch({ changes });
+  }
+
+  cmd(name) {
+    const mod = { copy: "c", cut: "x", paste: "v", selectAll: "a", undo: "z", redo: "y" }[name];
+    if (!mod) return;
+    const evt = new KeyboardEvent("keydown", {
+      key: mod, ctrlKey: true, metaKey: false, bubbles: true, cancelable: true,
+    });
+    this.view.contentDOM.dispatchEvent(evt);
+  }
+
+  async paste() {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text && this.view) this.view.dispatch(this.view.state.replaceSelection(text));
+    } catch {}
+  }
+
+  toggleSearch() {
+    if (this.searchState) { this.closeSearch(); return; }
+    const overlay = document.createElement("div");
+    overlay.className = "search-overlay";
+    overlay.innerHTML = `
+      <div class="search-panel">
+        <div class="search-row">
+          <input id="sr-find" placeholder="Find" autocomplete="off">
+          <span class="search-count" id="sr-count">0/0</span>
+          <button id="sr-prev">↑</button>
+          <button id="sr-next">↓</button>
+          <button id="sr-close">×</button>
+        </div>
+        <div class="search-row">
+          <input id="sr-replace" placeholder="Replace" autocomplete="off">
+          <button id="sr-replace-one">Replace</button>
+          <button id="sr-replace-all">All</button>
+        </div>
+      </div>`;
+    this.host.appendChild(overlay);
+    this.searchState = { overlay, matches: [], index: 0 };
+    const f = overlay.querySelector("#sr-find");
+    const r = overlay.querySelector("#sr-replace");
+    f.oninput = () => this.runSearch(f.value);
+    overlay.querySelector("#sr-next").onclick = () => this.navMatch(1);
+    overlay.querySelector("#sr-prev").onclick = () => this.navMatch(-1);
+    overlay.querySelector("#sr-close").onclick = () => this.closeSearch();
+    overlay.querySelector("#sr-replace-one").onclick = () => this.replaceOne(f.value, r.value);
+    overlay.querySelector("#sr-replace-all").onclick = () => this.replaceAll(f.value, r.value);
+    f.focus();
+  }
+
+  closeSearch() {
+    if (!this.searchState) return;
+    this.searchState.overlay.remove();
+    this.searchState = null;
+  }
+
+  runSearch(q) {
+    if (!this.view || !this.searchState) return;
+    const doc = this.view.state.doc.toString();
+    const matches = [];
+    if (q) {
+      let i = 0;
+      while ((i = doc.indexOf(q, i)) !== -1) { matches.push(i); i += q.length; }
+    }
+    this.searchState.matches = matches;
+    this.searchState.index = 0;
+    this.searchState.overlay.querySelector("#sr-count").textContent = matches.length ? `1/${matches.length}` : "0/0";
+    if (matches.length) this.jumpTo(matches[0], q.length);
+  }
+
+  navMatch(dir) {
+    const s = this.searchState;
+    if (!s || !s.matches.length) return;
+    s.index = (s.index + dir + s.matches.length) % s.matches.length;
+    const q = s.overlay.querySelector("#sr-find").value;
+    this.jumpTo(s.matches[s.index], q.length);
+    s.overlay.querySelector("#sr-count").textContent = `${s.index + 1}/${s.matches.length}`;
+  }
+
+  jumpTo(pos, len) {
+    this.view.dispatch({ selection: { anchor: pos, head: pos + len }, scrollIntoView: true });
+  }
+
+  replaceOne(q, repl) {
+    const s = this.searchState;
+    if (!s || !q || !this.view) return;
+    const doc = this.view.state.doc.toString();
+    const i = doc.indexOf(q);
+    if (i === -1) return;
+    this.view.dispatch({ changes: { from: i, to: i + q.length, insert: repl } });
+    this.runSearch(q);
+  }
+
+  replaceAll(q, repl) {
+    const s = this.searchState;
+    if (!s || !q || !this.view) return;
+    const doc = this.view.state.doc.toString();
+    const changes = [];
+    let i = 0;
+    while ((i = doc.indexOf(q, i)) !== -1) {
+      changes.push({ from: i, to: i + q.length, insert: repl });
+      i += q.length;
+    }
+    if (changes.length) this.view.dispatch({ changes });
+    this.runSearch(q);
+  }
+
+  fontDelta(d) {
+    if (!this.view) return;
+    const cur = parseInt(this.view.dom.style.fontSize) || 14;
+    const next = Math.max(9, Math.min(28, cur + d));
+    this.view.dom.style.fontSize = next + "px";
+  }
+
+  getFileList() {
+    return [...this.states.entries()].filter(([p, e]) => !e.deleted).map(([path]) => ({
+      path,
+      type: path.endsWith(".html") ? "html" : path.endsWith(".css") ? "css" : path.endsWith(".js") ? "js" : path.endsWith(".svg") ? "svg" : "text",
+    }));
+  }
+
+  getContent(path) { return this.states.get(path)?.content ?? ""; }
+  
+  getChangedFiles() {
+    const out = [];
+    for (const [path, e] of this.states) {
+      if (e.deleted || e.content !== e.original) {
+        out.push({ path, content: e.deleted ? null : e.content, originalContent: e.original });
+      }
+    }
+    return out;
+  }
+  
+  markSaved() {
+    for (const e of this.states.values()) e.original = e.content;
+    this.renderTree();
+  }
+  
+  updateFile(path, content) {
+    const e = this.states.get(path);
+    if (e) { 
+      e.content = content; 
+      e.deleted = false;
+      if (e.state) {
+        e.state = e.state.update({ changes: { from: 0, to: e.state.doc.length, insert: content } }).state;
+      }
+    }
+    else this.states.set(path, { content, original: null, sha: null, deleted: false });
+    if (this.activeFile === path) this.openFile(path);
+  }
+
+  addFile(path, content) {
+    if (this.states.has(path)) return false;
+    this.states.set(path, { content, original: null, sha: null, deleted: false });
+    this.openFile(path);
+    return true;
+  }
+  
+  deleteFile(path) {
+    const e = this.states.get(path);
+    if (e) {
+        e.deleted = true;
+        e.content = null;
+    }
+    if (this.activeFile === path) {
+      this.activeFile = null;
+      const first = this.getFileList()[0];
+      if (first) this.openFile(first.path);
+    }
+    this.renderTree();
+  }
+  
+  destroy() {
+    if (this.view) { this.view.destroy(); this.view = null; }
+    this.toolbar.innerHTML = "";
+    this.tree.innerHTML = "";
+  }
+}
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#0d1117">
+<title>Web Code Editor & AI Reading</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{
+  "imports": {
+    "@codemirror/state": "https://esm.sh/@codemirror/state@6.4.1",
+    "@codemirror/view": "https://esm.sh/@codemirror/view@6.34.0?external=@codemirror/state",
+    "@codemirror/language": "https://esm.sh/@codemirror/language@6.10.2?external=@codemirror/state,@codemirror/view,@lezer/common,@lezer/highlight,@lezer/lr",
+    "@codemirror/commands": "https://esm.sh/@codemirror/commands@6.6.0?external=@codemirror/state,@codemirror/view,@codemirror/language",
+    "@codemirror/search": "https://esm.sh/@codemirror/search@6.5.6?external=@codemirror/state,@codemirror/view",
+    "@codemirror/lang-html": "https://esm.sh/@codemirror/lang-html@6.4.9?external=@codemirror/state,@codemirror/view,@codemirror/language,@codemirror/lang-css,@codemirror/lang-javascript,@lezer/common,@lezer/highlight,@lezer/html",
+    "@codemirror/lang-css": "https://esm.sh/@codemirror/lang-css@6.3.0?external=@codemirror/state,@codemirror/view,@codemirror/language,@lezer/common,@lezer/highlight,@lezer/css",
+    "@codemirror/lang-javascript": "https://esm.sh/@codemirror/lang-javascript@6.2.2?external=@codemirror/state,@codemirror/view,@codemirror/language,@lezer/common,@lezer/highlight,@lezer/javascript",
+    "@codemirror/lang-xml": "https://esm.sh/@codemirror/lang-xml@6.1.0?external=@codemirror/state,@codemirror/view,@codemirror/language,@lezer/common,@lezer/highlight,@lezer/xml",
+    "@codemirror/theme-one-dark": "https://esm.sh/@codemirror/theme-one-dark@6.1.2?external=@codemirror/state,@codemirror/view,@codemirror/language,@lezer/highlight",
+    "@lezer/common": "https://esm.sh/@lezer/common@1.2.1",
+    "@lezer/highlight": "https://esm.sh/@lezer/highlight@1.2.0?external=@lezer/common",
+    "@lezer/lr": "https://esm.sh/@lezer/lr@1.4.1?external=@lezer/common",
+    "@lezer/html": "https://esm.sh/@lezer/html@1.3.10?external=@lezer/common,@lezer/lr,@lezer/highlight",
+    "@lezer/css": "https://esm.sh/@lezer/css@1.1.8?external=@lezer/common,@lezer/lr,@lezer/highlight",
+    "@lezer/javascript": "https://esm.sh/@lezer/javascript@1.4.17?external=@lezer/common,@lezer/lr,@lezer/highlight",
+    "@lezer/xml": "https://esm.sh/@lezer/xml@1.0.5?external=@lezer/common,@lezer/lr,@lezer/highlight",
+    "prettier/standalone": "https://esm.sh/prettier@3.2.5/standalone",
+    "prettier/plugins/babel": "https://esm.sh/prettier@3.2.5/plugins/babel",
+    "prettier/plugins/estree": "https://esm.sh/prettier@3.2.5/plugins/estree",
+    "prettier/plugins/html": "https://esm.sh/prettier@3.2.5/plugins/html",
+    "prettier/plugins/postcss": "https://esm.sh/prettier@3.2.5/plugins/postcss"
+  }
+}
+</script>
+</head>
+<body>
+
+<section id="view-signin" class="view">
+  <div class="signin-box">
+    <h1>Web Code Editor & AI Reading</h1>
+    <p class="muted">Sign in to edit projects.</p>
+    <button id="btn-pat-signin" class="primary">Paste a token</button>
+    <button id="btn-device-signin">Sign in with GitHub (device flow)</button>
+    <div id="pat-form" hidden>
+      <input id="pat-input" type="password" placeholder="ghp_… or github_pat_…" autocomplete="off">
+      <button id="btn-pat-save" class="primary">Use this token</button>
+      <p class="muted small">Fine-grained token with <b>Contents: Read &amp; Write</b> on this repo only.</p>
+    </div>
+    <div id="device-box" hidden>
+      <p>Open <a href="https://github.com/login/device" target="_blank" rel="noopener">github.com/login/device</a></p>
+      <p>Enter code: <strong id="device-code" class="code-big"></strong></p>
+      <p id="device-status" class="muted"></p>
+    </div>
+    <p id="signin-error" class="error" hidden></p>
+  </div>
+</section>
+
+<section id="view-projects" class="view" hidden>
+  <header class="bar">
+    <h1>Projects</h1>
+    <div class="bar-actions">
+      <button id="btn-lock" title="Lock this device">🔓</button>
+      <button id="btn-new-project" class="primary push-action">+ New</button>
+    </div>
+  </header>
+  <div id="project-list" class="list"></div>
+  <footer class="bar-bottom">
+    <button id="btn-signout">Sign out</button>
+  </footer>
+</section>
+
+<section id="view-editor" class="view" hidden>
+  <header class="bar editor-bar">
+    <button id="btn-back" title="Back">←</button>
+    <span id="editor-title" class="title"></span>
+    <button id="btn-lock-editor" title="Lock Editor">🔓</button>
+    <button id="btn-mode" title="Toggle Read/Edit Mode">Edit</button>
+    
+    <button id="btn-migrate" class="primary push-action" style="display:none; background:#d29922; border-color:#d29922;" title="Move HTML into HTML/ folder">Migrate</button>
+    <button id="btn-format-top" title="Format Document (Indent)">{ } Format</button>
+    
+    <button id="btn-quick-preview" title="Preview: Instant local test (unsaved code)">Preview</button>
+    <button id="btn-play" class="primary" title="Play: Open Live GitHub Pages (requires save & deploy)">▶</button>
+    
+    <button id="btn-save" class="push-action" title="Save to GitHub">Save</button>
+    <button id="btn-patch" title="Apply AI Patch">Patch</button>
+  </header>
+  <div class="editor-body">
+    <div id="file-tree-wrap">
+      <div class="tree-header">
+        <span>Files</span>
+        <button id="btn-add-file" class="push-action" title="Add .html, .css, or .js file">+</button>
+      </div>
+      <aside id="file-tree"></aside>
+    </div>
+    <div id="cm-host"></div>
+  </div>
+  <div id="toolbar" class="toolbar"></div>
+</section>
+
+<div id="patch-drawer" hidden>
+  <header class="bar">
+    <span>Apply Patch</span>
+    <button id="btn-patch-close">×</button>
+  </header>
+  <textarea id="patch-input" placeholder="Paste ```patch blocks here…"></textarea>
+  <div id="patch-diff" class="diff"></div>
+  <div class="bar-bottom">
+    <button id="btn-patch-parse">Parse</button>
+    <button id="btn-patch-apply" class="primary push-action" disabled>Apply</button>
+  </div>
+</div>
+
+<div id="confirm-modal" class="modal-overlay" hidden>
+  <div class="modal-box">
+    <h2>Delete Project?</h2>
+    <p id="confirm-modal-text">Are you sure you want to delete this project? This will permanently delete all files from GitHub. This action cannot be undone.</p>
+    <div class="modal-actions">
+      <button id="btn-confirm-cancel">Cancel</button>
+      <button id="btn-confirm-ok" class="danger push-action">Delete</button>
+    </div>
+  </div>
+</div>
+
+<!-- THE DEPLOY OVERLAY -->
+<div id="deploy-overlay" class="deploy-overlay" hidden>
+  <div class="deploy-box">
+    <div id="deploy-spinner" class="spinner-large"></div>
+    <h2 id="deploy-title">Pushing to GitHub...</h2>
+    <p id="deploy-subtitle" class="muted">Saving your files.</p>
+    <div id="deploy-timer" class="deploy-timer" hidden>120s</div>
+    <div id="deploy-success" class="deploy-success" hidden>
+      <button id="btn-deploy-refresh" class="primary">Refresh Page</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
+
+:root{
+  --bg:#0d1117; --bg2:#161b22; --bg3:#21262d;
+  --fg:#e6edf3; --muted:#8b949e; --border:#30363d;
+  --accent:#2f81f7; --danger:#f85149; --ok:#3fb950;
+  --font: -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  --mono: ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:var(--font)}
+body{overflow:hidden;display:flex;flex-direction:column;font-size:15px}
+button{font:inherit;color:inherit;background:var(--bg3);border:1px solid var(--border);border-radius:6px;padding:7px 12px;cursor:pointer;white-space:nowrap}
+button:hover{background:#30363d}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.primary:hover{background:#388bfd}
+button.danger{background:var(--danger);border-color:var(--danger);color:#fff}
+button.danger:hover{background:#da3633}
+button:disabled{opacity:.5;cursor:not-allowed}
+input,textarea{font:inherit;color:inherit;background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:10px}
+input:focus,textarea:focus{outline:none;border-color:var(--accent)}
+.view{position:absolute;inset:0;display:flex;flex-direction:column}
+[hidden]{display:none !important}
+.bar{display:flex;align-items:center;gap:6px;padding:8px 10px;background:var(--bg2);border-bottom:1px solid var(--border);flex-wrap:wrap}
+.bar h1{font-size:16px;margin:0;flex:1}
+.bar .title{font-weight:600;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
+.bar-actions{display:flex;gap:6px}
+.bar-bottom{display:flex;gap:6px;padding:8px 10px;border-top:1px solid var(--border);background:var(--bg2)}
+.muted{color:var(--muted)}
+.small{font-size:12px}
+.error{color:var(--danger);font-size:13px;margin-top:8px}
+.code-big{font-family:var(--mono);font-size:22px;letter-spacing:2px;color:var(--ok)}
+
+/* Mode Button Styles */
+#btn-mode.mode-read { background: var(--bg3); color: var(--muted); border-color: var(--border); }
+#btn-mode.mode-edit { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+/* Mobile hides the top Format button */
+@media(max-width: 767px) {
+  #btn-format-top { display: none !important; }
+}
+
+/* Sign in */
+.signin-box{max-width:400px;margin:auto;padding:30px 20px;text-align:center;width:100%}
+.signin-box h1{margin:0 0 4px;font-size:22px}
+.signin-box button{width:100%;margin-top:8px;padding:12px}
+.signin-box #pat-form{margin-top:12px;text-align:left}
+.signin-box #pat-form input{width:100%;margin-bottom:8px}
+.signin-box #device-box{margin-top:16px;text-align:left;background:var(--bg2);padding:12px;border-radius:8px}
+.signin-box a{color:var(--accent)}
+
+/* Project list */
+.list{flex:1;overflow:auto;padding:10px;display:grid;gap:8px;grid-template-columns:1fr}
+@media(min-width:600px){.list{grid-template-columns:1fr 1fr}}
+.card{background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.card h3{margin:0;font-size:15px}
+.card .actions{display:flex;gap:6px;flex-wrap:wrap}
+.card .actions button{flex:1;padding:6px 8px;font-size:13px}
+
+/* Editor */
+.editor-body{flex:1;display:flex;min-height:0;position:relative}
+#file-tree-wrap{width:180px;background:var(--bg2);border-right:1px solid var(--border);display:flex;flex-direction:column;flex-shrink:0;}
+.tree-header{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-bottom:1px solid var(--border);font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:1px;font-weight:bold;}
+.tree-header button{padding:0 8px;font-size:16px;background:var(--bg3);border:none;border-radius:4px;}
+#file-tree{flex:1;overflow:auto;font-size:13px;}
+#file-tree .file{padding:8px 10px;cursor:pointer;border-bottom:1px solid var(--border);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#file-tree .file.active{background:var(--bg3);color:var(--accent)}
+#file-tree .group{padding:6px 10px;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:1px}
+#cm-host{flex:1;overflow:hidden;min-width:0;position:relative}
+#cm-host .cm-editor{height:100%;font-size:14px}
+
+/* Override One Dark Theme Background */
+.cm-editor, .cm-gutters { background-color: #1a1f25 !important; }
+.cm-gutters { border-right: 1px solid var(--border) !important; }
+.cm-activeLine { background-color: rgba(255, 255, 255, 0.04) !important; }
+.cm-activeLineGutter { background-color: transparent !important; }
+
+/* Editor Dimming and Eye Watermark */
+#read-watermark {
+  display: none;
+  position: absolute;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  width: 300px;
+  height: 300px;
+  color: #21262d;
+  pointer-events: none;
+  user-select: none;
+  z-index: 1;
+  opacity: 0.6;
+}
+#read-watermark svg { width: 100%; height: 100%; }
+
+body.read-mode #read-watermark { display: block; }
+body.read-mode #cm-host .cm-content { opacity: 0.5; }
+body.read-mode #cm-host .cm-cursor { border-left-color: #8b949e !important; }
+
+@media(max-width:600px){
+  #file-tree-wrap{width:auto;position:absolute;top:0;left:0;bottom:0;z-index:10;transform:translateX(-100%);transition:transform .2s;width:220px;}
+  #file-tree-wrap.open{transform:translateX(0);box-shadow:2px 0 20px rgba(0,0,0,.5)}
+  .editor-bar .title { font-size: 14px; margin-right: 4px; }
+  .editor-bar button { padding: 6px 8px; font-size: 13px; }
+  #read-watermark { width: 200px; height: 200px; }
+}
+
+/* Toolbar */
+.toolbar{display:flex;flex-wrap:wrap;gap:4px;padding:6px;background:var(--bg2);border-top:1px solid var(--border);max-height:120px;overflow-y:auto;flex-shrink:0}
+.toolbar button{padding:8px 10px;font-size:13px;font-family:var(--mono);min-width:34px}
+.toolbar button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.toolbar .sep{width:1px;background:var(--border);margin:0 2px}
+@media(min-width:768px){.toolbar{display:none}}
+
+/* Hide edit-only buttons in read mode */
+body.read-mode .edit-only { display: none !important; }
+
+/* Search overlay */
+.search-overlay{position:absolute;inset:0;background:rgba(0,0,0,.6);z-index:20;display:flex;flex-direction:column;justify-content:flex-start}
+.search-panel{background:var(--bg2);border-bottom:1px solid var(--border);padding:10px;display:flex;flex-direction:column;gap:6px}
+.search-row{display:flex;gap:6px;align-items:center}
+.search-row input{flex:1;padding:8px}
+.search-row button{padding:6px 10px}
+.search-count{font-size:12px;color:var(--muted);min-width:60px;text-align:right}
+
+/* Patch drawer */
+#patch-drawer{position:fixed;inset:0;background:var(--bg);z-index:50;display:flex;flex-direction:column}
+#patch-input{flex:1;font-family:var(--mono);font-size:13px;margin:10px;resize:none}
+.diff{max-height:30%;overflow:auto;padding:0 10px;font-family:var(--mono);font-size:12px;white-space:pre}
+.diff .add{color:var(--ok)}
+.diff .del{color:var(--danger)}
+.diff .hdr{color:var(--accent);margin-top:6px}
+
+/* Standard Toast */
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--bg3);color:var(--fg);padding:12px 20px;border-radius:8px;box-shadow:0 4px 20px rgba(0,0,0,.6);z-index:9999;max-width:90%;font-size:14px;display:flex;align-items:center;gap:10px;font-weight:500;}
+.toast.ok{border-left:4px solid var(--ok)}
+.toast.err{border-left:4px solid var(--danger)}
+.spinner { width: 16px; height: 16px; border: 2px solid var(--bg); border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite; }
+
+/* Lock */
+body.locked .toolbar,
+body.locked #btn-save,
+body.locked #btn-patch,
+body.locked #btn-mode,
+body.locked #btn-signout,
+body.locked #btn-new-project,
+body.locked #btn-quick-preview,
+body.locked #btn-format-top,
+body.locked #btn-migrate,
+body.locked #btn-add-file{display:none !important}
+body.locked #cm-host{opacity:.7;pointer-events:none}
+
+/* Modal */
+.modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:200;display:flex;align-items:center;justify-content:center;padding:20px;}
+.modal-box{background:var(--bg2);border:1px solid var(--border);border-radius:8px;max-width:400px;width:100%;padding:20px;box-shadow:0 10px 30px rgba(0,0,0,0.5);}
+.modal-box h2{margin:0 0 10px;font-size:18px;}
+.modal-box p{margin:0 0 20px;color:var(--muted);line-height:1.5;}
+.modal-actions{display:flex;justify-content:flex-end;gap:10px;}
+
+/* --- NEW DEPLOY OVERLAY --- */
+.deploy-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(13, 17, 23, 0.95);
+  backdrop-filter: blur(4px);
+  z-index: 99999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.deploy-box {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 40px 30px;
+  text-align: center;
+  max-width: 400px;
+  width: 100%;
+  box-shadow: 0 20px 40px rgba(0,0,0,0.8);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 15px;
+}
+.deploy-box h2 { margin: 0; font-size: 20px; }
+.deploy-box p { margin: 0; font-size: 14px; }
+.spinner-large {
+  width: 40px; height: 40px;
+  border: 4px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+.deploy-timer {
+  font-family: var(--mono);
+  font-size: 48px;
+  font-weight: bold;
+  color: var(--accent);
+  margin: 10px 0;
+}
+.deploy-success {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  margin-top: 10px;
+}
+.deploy-success button { width: 100%; padding: 12px; font-size: 16px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+// patch.js — parse, apply, and generate source bundles
+
+export function parsePatch(text) {
+  const blocks = [];
+  const re = /```patch\s*\n([\s\S]*?)```/g;
+  let m;
+  while ((m = re.exec(text))) {
+    const body = m[1];
+    const fileMatch = /^FILE:\s*(.+)$/m.exec(body);
+    if (!fileMatch) throw new Error("Patch block missing FILE: line");
+    const path = fileMatch[1].trim();
+    if (/^<<<<<<< SEARCH\b/m.test(body)) {
+      const sr = /<<<<<<< SEARCH\n([\s\S]*?)\n?=======\n([\s\S]*?)\n?>>>>>>> REPLACE/.exec(body);
+      if (!sr) throw new Error(`Malformed SEARCH/REPLACE block for ${path}`);
+      blocks.push({ path, op: "search", search: sr[1], replace: sr[2] });
+    } else if (/^<<<<<<< FULL\b/m.test(body)) {
+      const fu = /<<<<<<< FULL\n([\s\S]*?)\n?>>>>>>> FULL/.exec(body);
+      if (!fu) throw new Error(`Malformed FULL block for ${path}`);
+      blocks.push({ path, op: "full", content: fu[1] });
+    } else if (/^<<<<<<< DELETE\b/m.test(body)) {
+      blocks.push({ path, op: "delete" });
+    } else {
+      throw new Error(`Unknown block type for ${path}`);
+    }
+  }
+  if (!blocks.length) throw new Error("No patch blocks found");
+  return blocks;
+}
+
+export function applyPatch(files, blocks, { dryRun = false } = {}) {
+  const map = new Map(files.map(f => [f.path, f.content]));
+  const changes = [];
+  for (const b of blocks) {
+    if (b.op === "delete") {
+      if (!map.has(b.path)) throw new Error(`DELETE: file not found: ${b.path}`);
+      changes.push({ path: b.path, op: "delete", oldContent: map.get(b.path), newContent: "" });
+      map.delete(b.path);
+    } else if (b.op === "full") {
+      changes.push({ path: b.path, op: "full", oldContent: map.get(b.path) ?? "", newContent: b.content });
+      map.set(b.path, b.content);
+    } else if (b.op === "search") {
+      const cur = map.get(b.path);
+      if (cur === undefined) throw new Error(`SEARCH: file not found: ${b.path}`);
+      const idx = cur.indexOf(b.search);
+      if (idx === -1) throw new Error(`SEARCH text not found in ${b.path}`);
+      const second = cur.indexOf(b.search, idx + 1);
+      if (second !== -1) throw new Error(`SEARCH text appears more than once in ${b.path}`);
+      const next = cur.slice(0, idx) + b.replace + cur.slice(idx + b.search.length);
+      changes.push({ path: b.path, op: "search", oldContent: cur, newContent: next, search: b.search, replace: b.replace });
+      map.set(b.path, next);
+    }
+  }
+  return { changes, files: [...map.entries()].map(([path, content]) => ({ path, content })) };
+}
+
+export function buildSource(project, files) {
+  const sorted = [...files].sort((a, b) => a.path.localeCompare(b.path));
+  const lines = [
+    "AI-CODE-BUNDLE v1",
+    `project: ${project.name}`,
+    `id: ${project.id}`,
+    `entry: ${project.entry}`,
+    `files: ${sorted.length}`,
+    "",
+  ];
+  for (const f of sorted) {
+    lines.push(`===== FILE: ${f.path} =====`);
+    lines.push(f.content.trimEnd());
+    lines.push("");
+  }
+  lines.push("===== END =====");
+  return lines.join("\n") + "\n";
+}
+
+export function buildAIInstructions({ sourceUrl, previewUrl }) {
+  return `You are working on a code project.
+
+Complete source bundle: ${sourceUrl}
+Live preview: ${previewUrl}
+
+Read the source first. Files are separated by "===== FILE: path =====" lines.
+
+To propose changes, reply ONLY with patch blocks below:
+
+\`\`\`patch
+FILE: path/to/file.ext
+<<<<<<< SEARCH
+exact existing text
+=======
+replacement text
+>>>>>>> REPLACE
+\`\`\`
+
+Replace/whole file:
+\`\`\`patch
+FILE: path/to/file.ext
+<<<<<<< FULL
+complete new content
+>>>>>>> FULL
+\`\`\`
+
+Delete:
+\`\`\`patch
+FILE: path/to/file.ext
+<<<<<<< DELETE
+>>>>>>> DELETE
+\`\`\`
+
+Rules:
+- SEARCH text must match byte-for-byte and appear exactly once.
+- Multiple blocks apply atomically. If any fail, none apply.
+- Paths are relative to project root, forward slashes.
+- Do not nest code fences inside patch content.
+`;
+}
