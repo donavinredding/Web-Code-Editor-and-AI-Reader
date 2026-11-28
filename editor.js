@@ -176,7 +176,15 @@ export class EditorSession {
 
     this.tree.innerHTML = html.join("");
     this.tree.querySelectorAll(".file").forEach(el => {
-      el.onclick = () => { this.openFile(el.dataset.path); this.tree.classList.remove("open"); };
+      el.onclick = () => { 
+        this.openFile(el.dataset.path); 
+        
+        // Mobile Fix: Close the sidebar and reset the button text
+        const wrap = document.getElementById("file-tree-wrap");
+        if (wrap) wrap.classList.remove("open");
+        const btn = document.getElementById("btn-toggle-files");
+        if (btn) btn.textContent = "[>]";
+      };
     });
   }
 

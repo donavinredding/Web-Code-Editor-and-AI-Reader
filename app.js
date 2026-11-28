@@ -182,10 +182,79 @@ function setLocked(v) {
   if (S.session) S.session.setReadOnly(v || S.session.mode === "ro");
 }
 
-function setDeploying(state) {
-  isDeploying = state;
-  document.querySelectorAll("button").forEach(b => b.disabled = state);
+function showDeployOverlay(title, subtitle) {
+  isDeploying = true;
+  document.querySelectorAll("button").forEach(b => b.disabled = true);
+  
+  $("deploy-spinner").hidden = false;
+  $("deploy-timer").hidden = true;
+  $("deploy-success").hidden = true;
+  
+  $("deploy-title").textContent = title;
+  $("deploy-subtitle").textContent = subtitle;
+  show($("deploy-overlay"));
 }
+
+async function startDeployProcess(projectId) {
+  showDeployOverlay("Pushing to GitHub...", "Committing files to your repository.");
+  await new Promise(r => setTimeout(r, 800));
+
+  $("deploy-title").textContent = "Building on GitHub Pages...";
+  $("deploy-subtitle").textContent = "Waiting for the live site to update.";
+  $("deploy-spinner").hidden = true;
+  $("deploy-timer").hidden = false;
+  
+  let seconds = 120;
+  $("deploy-timer").textContent = `${seconds}s`;
+  
+  let timerDone = false;
+  const countdown = setInterval(() => {
+    if (timerDone) return;
+    seconds--;
+    if (seconds > 0) {
+      $("deploy-timer").textContent = `${seconds}s`;
+    } else {
+      $("deploy-timer").textContent = "Wait...";
+      $("deploy-subtitle").textContent = "Taking longer than usual, but still building...";
+      clearInterval(countdown);
+    }
+  }, 1000);
+
+  try {
+    let built = false;
+    for (let i = 0; i < 24; i++) { 
+      const b = await gh(`/repos/${REPO}/pages/builds/latest`).catch(() => null);
+      
+      if (b?.status === "built") { built = true; break; }
+      if (b?.status === "errored") { throw new Error("Deploy failed. Check GitHub Actions."); }
+      await new Promise(r => setTimeout(r, 5000));
+    }
+    
+    timerDone = true;
+    clearInterval(countdown);
+    
+    if (built) {
+      $("deploy-title").textContent = "✅ Website Updated!";
+      $("deploy-subtitle").textContent = "Your changes are now live.";
+    } else {
+      $("deploy-title").textContent = "Still Building...";
+      $("deploy-subtitle").textContent = "GitHub is taking a long time, but your code is saved.";
+    }
+  } catch (e) {
+    timerDone = true;
+    clearInterval(countdown);
+    $("deploy-title").textContent = "Deploy Issue";
+    $("deploy-subtitle").textContent = e.message;
+  } finally {
+    $("deploy-timer").hidden = true;
+    $("deploy-success").hidden = false;
+    document.querySelectorAll("button").forEach(b => b.disabled = false);
+  }
+}
+
+$("btn-deploy-refresh").onclick = () => {
+  window.location.reload();
+};
 
 function route() {
   if (!S.token) { show($("view-signin")); hide($("view-projects")); hide($("view-editor")); return; }
@@ -233,7 +302,7 @@ function renderProjects() {
         <button data-act="preview">Live Preview</button>
         <button data-act="copy-src">Copy source URL</button>
         <button data-act="copy-ai">Copy AI instructions</button>
-        <button data-act="delete" class="danger">Delete</button>
+        <button data-act="delete" class="danger push-action">Delete</button>
       </div>
     </div>
   `).join("");
@@ -269,12 +338,11 @@ function renderProjects() {
 }
 
 async function deleteProject(id) {
-  if (isDeploying) return toast("Please wait for the current deployment to finish.", "err");
+  if (isDeploying) return;
   const p = S.manifest.projects.find(x => x.id === id);
   if (!p) return;
   
-  setDeploying(true);
-  toast("Deleting project...", "loading", true);
+  showDeployOverlay("Deleting Project...", "Removing files from GitHub.");
   try {
     const changes = [];
     const metaFile = await getFile(`projects/${id}/meta.json`);
@@ -295,23 +363,21 @@ async function deleteProject(id) {
     };
     S.manifest = newManifest;
     renderProjects(); 
-    setDeploying(true); 
     
     changes.push({ path: "manifest.json", content: JSON.stringify(newManifest, null, 2) });
-
     await commitFiles(changes, `Delete project ${id}`);
-    toast("Building on GitHub Pages...", "loading", true);
-    await pollPages();
+    
+    await startDeployProcess(id);
   } catch (e) {
+    hide($("deploy-overlay"));
+    isDeploying = false;
     toast("Delete failed: " + e.message, "err");
     await showProjects();
-  } finally {
-    setDeploying(false);
   }
 }
 
 async function newProject() {
-  if (isDeploying) return toast("Please wait for the current deployment to finish.", "err");
+  if (isDeploying) return;
   const name = prompt("Project name:");
   if (!name) return;
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -343,9 +409,8 @@ async function newProject() {
   };
   S.manifest = newManifest;
   renderProjects(); 
-  setDeploying(true); 
   
-  toast("Creating project...", "loading", true);
+  showDeployOverlay("Creating Project...", "Pushing new files to GitHub.");
   try {
     await commitFiles([
       { path: `${folder}/meta.json`, content: JSON.stringify(meta, null, 2) },
@@ -356,13 +421,12 @@ async function newProject() {
       { path: "manifest.json", content: JSON.stringify(newManifest, null, 2) },
     ], `Create project ${id}`);
     
-    toast("Building on GitHub Pages...", "loading", true);
-    await pollPages();
+    await startDeployProcess(id);
   } catch (e) {
+    hide($("deploy-overlay"));
+    isDeploying = false;
     toast("Create failed: " + e.message, "err");
     await showProjects();
-  } finally {
-    setDeploying(false);
   }
 }
 
@@ -423,7 +487,7 @@ function closeEditor() {
 }
 
 async function migrateProject() {
-    if (isDeploying) return toast("Please wait for the current deployment to finish.", "err");
+    if (isDeploying) return;
     if (!S.project || !S.session) return;
     const html = S.session.getContent("index.html");
     if (!html) return toast("index.html not found", "err");
@@ -440,7 +504,7 @@ async function migrateProject() {
 }
 
 async function saveProject() {
-  if (isDeploying) return toast("Please wait for the current deployment to finish.", "err");
+  if (isDeploying) return;
   if (isLocked()) return toast("Locked", "err");
   if (!S.project || !S.session) return;
   
@@ -469,38 +533,16 @@ async function saveProject() {
   changes.push({ path: `${folder}/meta.json`, content: JSON.stringify(meta, null, 2) });
   changes.push({ path: "manifest.json", content: JSON.stringify(newManifest, null, 2) });
   
-  setDeploying(true);
-  toast("Saving to GitHub...", "loading", true);
+  showDeployOverlay("Pushing to GitHub...", "Saving your code to the repository.");
   
   try {
     await commitFiles(changes, `Update ${id}: ${changed.map(c => c.path).join(", ")}`);
     S.session.markSaved();
-    toast("Building on GitHub Pages...", "loading", true);
-    await pollPages();
+    await startDeployProcess(id);
   } catch (e) {
+    hide($("deploy-overlay"));
+    isDeploying = false;
     toast("Save failed: " + e.message, "err");
-  } finally {
-    setDeploying(false);
-  }
-}
-
-async function pollPages() {
-  try {
-    for (let i = 0; i < 20; i++) { // up to 100 seconds
-      const b = await gh(`/repos/${REPO}/pages/builds/latest`).catch(() => null);
-      
-      if (b?.status === "built") { 
-        toast("✅ Website updated successfully!", "ok"); 
-        return; 
-      } else if (b?.status === "errored") {
-        toast("❌ Deploy failed. Check GitHub Actions.", "err");
-        return;
-      }
-      await new Promise(r => setTimeout(r, 5000));
-    }
-    toast("Deploy still in progress (taking longer than usual)...", "ok");
-  } catch {
-    toast("Could not verify deploy status.", "err");
   }
 }
 
@@ -613,10 +655,16 @@ $("btn-mode").onclick = () => { if (S.session) S.session.toggleMode(); };
 $("btn-format-top").onclick = () => { if (S.session) S.session.formatDocument(); };
 $("btn-migrate").onclick = migrateProject;
 
-// Add File Button Logic
+// --- FILE TOGGLE BUTTON LOGIC ---
+$("btn-toggle-files").onclick = () => {
+  const wrap = $("file-tree-wrap");
+  const isOpen = wrap.classList.toggle("open");
+  $("btn-toggle-files").textContent = isOpen ? "[<]" : "[>]";
+};
+
 $("btn-add-file").onclick = () => {
   if (!S.project || !S.session) return;
-  if (isDeploying) return toast("Please wait for the current deployment to finish.", "err");
+  if (isDeploying) return;
   
   const name = prompt("File name (e.g., about.html, theme.css, utils.js):");
   if (!name) return;

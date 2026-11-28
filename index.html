@@ -37,10 +37,6 @@
 </head>
 <body>
 
-<div id="deploy-banner" style="display:none; background:#2f81f7; color:white; text-align:center; padding:10px; font-size:14px; font-weight:bold; z-index:999; position:sticky; top:0;">
-  🚀 Deploying to GitHub Pages... (usually 30-60s)
-</div>
-
 <section id="view-signin" class="view">
   <div class="signin-box">
     <h1>Web Code Editor & AI Reading</h1>
@@ -66,7 +62,7 @@
     <h1>Projects</h1>
     <div class="bar-actions">
       <button id="btn-lock" title="Lock this device">🔓</button>
-      <button id="btn-new-project" class="primary">+ New</button>
+      <button id="btn-new-project" class="primary push-action">+ New</button>
     </div>
   </header>
   <div id="project-list" class="list"></div>
@@ -78,24 +74,26 @@
 <section id="view-editor" class="view" hidden>
   <header class="bar editor-bar">
     <button id="btn-back" title="Back">←</button>
+    <button id="btn-toggle-files" title="Toggle Files" style="display:none;">[>]</button>
+    
     <span id="editor-title" class="title"></span>
     <button id="btn-lock-editor" title="Lock Editor">🔓</button>
     <button id="btn-mode" title="Toggle Read/Edit Mode">Edit</button>
     
-    <button id="btn-migrate" class="primary" style="display:none; background:#d29922; border-color:#d29922;" title="Move HTML into HTML/ folder">Migrate</button>
+    <button id="btn-migrate" class="primary push-action" style="display:none; background:#d29922; border-color:#d29922;" title="Move HTML into HTML/ folder">Migrate</button>
     <button id="btn-format-top" title="Format Document (Indent)">{ } Format</button>
     
     <button id="btn-quick-preview" title="Preview: Instant local test (unsaved code)">Preview</button>
     <button id="btn-play" class="primary" title="Play: Open Live GitHub Pages (requires save & deploy)">▶</button>
     
-    <button id="btn-save" title="Save to GitHub">Save</button>
+    <button id="btn-save" class="push-action" title="Save to GitHub">Save</button>
     <button id="btn-patch" title="Apply AI Patch">Patch</button>
   </header>
   <div class="editor-body">
     <div id="file-tree-wrap">
       <div class="tree-header">
         <span>Files</span>
-        <button id="btn-add-file" title="Add .html, .css, or .js file">+</button>
+        <button id="btn-add-file" class="push-action" title="Add .html, .css, or .js file">+</button>
       </div>
       <aside id="file-tree"></aside>
     </div>
@@ -113,7 +111,7 @@
   <div id="patch-diff" class="diff"></div>
   <div class="bar-bottom">
     <button id="btn-patch-parse">Parse</button>
-    <button id="btn-patch-apply" class="primary" disabled>Apply</button>
+    <button id="btn-patch-apply" class="primary push-action" disabled>Apply</button>
   </div>
 </div>
 
@@ -123,7 +121,19 @@
     <p id="confirm-modal-text">Are you sure you want to delete this project? This will permanently delete all files from GitHub. This action cannot be undone.</p>
     <div class="modal-actions">
       <button id="btn-confirm-cancel">Cancel</button>
-      <button id="btn-confirm-ok" class="danger">Delete</button>
+      <button id="btn-confirm-ok" class="danger push-action">Delete</button>
+    </div>
+  </div>
+</div>
+
+<div id="deploy-overlay" class="deploy-overlay" hidden>
+  <div class="deploy-box">
+    <div id="deploy-spinner" class="spinner-large"></div>
+    <h2 id="deploy-title">Pushing to GitHub...</h2>
+    <p id="deploy-subtitle" class="muted">Saving your files.</p>
+    <div id="deploy-timer" class="deploy-timer" hidden>120s</div>
+    <div id="deploy-success" class="deploy-success" hidden>
+      <button id="btn-deploy-refresh" class="primary">Refresh Page</button>
     </div>
   </div>
 </div>
