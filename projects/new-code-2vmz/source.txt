@@ -1,0 +1,26 @@
+AI-CODE-BUNDLE v1
+project: new code
+id: new-code-2vmz
+entry: HTML/index.html
+files: 3
+
+===== FILE: CSS/style.css =====
+body{font-family:system-ui;background:#111;color:#eee;padding:2rem}
+
+===== FILE: HTML/index.html =====
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../CSS/style.css">
+</head>
+<body>
+<h1>new code</h1>
+<script src="../JS/app.js"></script>
+</body>
+</html>
+
+===== FILE: JS/app.js =====
+console.log("new code ready");
+
+===== END =====

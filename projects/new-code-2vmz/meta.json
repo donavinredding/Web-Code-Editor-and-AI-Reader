@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "id": "new-code-2vmz",
+  "name": "new code",
+  "entry": "HTML/index.html",
+  "files": [
+    {
+      "path": "HTML/index.html",
+      "type": "html"
+    },
+    {
+      "path": "CSS/style.css",
+      "type": "css"
+    },
+    {
+      "path": "JS/app.js",
+      "type": "js"
+    }
+  ]
+}
