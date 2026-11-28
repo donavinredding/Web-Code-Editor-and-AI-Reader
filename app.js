@@ -8,6 +8,9 @@ const NAME = REPO.split("/")[1];
 const BRANCH = "main";
 const PAGES_BASE = `https://${OWNER}.github.io/${NAME}`;
 
+const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "ico"]);
+const isImagePath = (path) => IMAGE_EXTS.has(path.split(".").pop().toLowerCase());
+
 const LK = "gh_token";
 const LK_LOCK = "gh_locked";
 
@@ -19,38 +22,30 @@ const S = {
   session: null,   
 };
 
-let isDeploying = false;
-
 const $ = (id) => document.getElementById(id);
 const show = (el) => el.removeAttribute("hidden");
 const hide = (el) => el.setAttribute("hidden", "");
-
-let toastTimeout;
-const toast = (msg, type = "", persistent = false) => {
+const toast = (msg, type = "") => {
   const t = $("toast");
-  clearTimeout(toastTimeout);
-  t.innerHTML = type === "loading" ? `<div class="spinner"></div> <span>${msg}</span>` : msg;
+  t.textContent = msg;
   t.className = "toast " + type;
   show(t);
-  if (!persistent) toastTimeout = setTimeout(() => hide(t), 4000);
+  clearTimeout(t._t);
+  t._t = setTimeout(() => hide(t), 3000);
 };
 const showErr = (msg) => { const e = $("signin-error"); e.textContent = msg; show(e); };
 
-let confirmCallback = null;
-function openConfirm(text, callback) {
-  $("confirm-modal-text").textContent = text;
-  confirmCallback = callback;
-  show($("confirm-modal"));
+function showDeployBanner() {
+  const b = $("deploy-banner");
+  if (b) { b.style.display = "block"; }
 }
-$("btn-confirm-cancel").onclick = () => { hide($("confirm-modal")); confirmCallback = null; };
-$("btn-confirm-ok").onclick = () => { 
-  hide($("confirm-modal")); 
-  if (confirmCallback) confirmCallback();
-  confirmCallback = null;
-};
+function hideDeployBanner() {
+  const b = $("deploy-banner");
+  if (b) { b.style.display = "none"; }
+}
 
 async function gh(path, opts = {}) {
-  const res = await fetch(`https://api.github.com${path}`, {
+  const res = await fetch(`[https://api.github.com](https://api.github.com)${path}`, {
     ...opts,
     headers: {
       "Accept": "application/vnd.github+json",
@@ -70,7 +65,16 @@ async function gh(path, opts = {}) {
 async function getFile(path) {
   try {
     const d = await gh(`/repos/${REPO}/contents/${path}?ref=${BRANCH}`);
-    return { path, sha: d.sha, content: decodeURIComponent(escape(atob(d.content.replace(/\n/g, "")))) };
+    const rawB64 = d.content.replace(/\n/g, "");
+    if (isImagePath(path)) {
+      return { path, sha: d.sha, content: rawB64, isBinary: true };
+    }
+    return {
+      path,
+      sha: d.sha,
+      content: decodeURIComponent(escape(atob(rawB64))),
+      isBinary: false,
+    };
   } catch (e) {
     if (String(e.message).includes("404")) return null;
     throw e;
@@ -91,7 +95,10 @@ async function commitFiles(changes, message) {
       const blob = await gh(`/repos/${REPO}/git/blobs`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: c.content, encoding: "utf-8" }),
+        body: JSON.stringify({
+          content: c.content,
+          encoding: c.isBinary ? "base64" : "utf-8",
+        }),
       });
       treeItems.push({ path: c.path, mode: "100644", type: "blob", sha: blob.sha });
     }
@@ -122,7 +129,7 @@ function signOut() {
 
 async function usePat(pat) {
   S.token = pat;
-  const r = await fetch("https://api.github.com/user", {
+  const r = await fetch("[https://api.github.com/user](https://api.github.com/user)", {
     headers: { Authorization: `Bearer ${pat}`, Accept: "application/vnd.github+json" },
   });
   if (!r.ok) { showErr("Token rejected by GitHub."); S.token = null; return; }
@@ -139,7 +146,7 @@ async function startDeviceFlow() {
   show($("device-box"));
   $("device-status").textContent = "Requesting code…";
   try {
-    const r = await fetch("https://cors.isomorphic-git.org/https://github.com/login/device/code", {
+    const r = await fetch("[https://cors.isomorphic-git.org/https://github.com/login/device/code](https://cors.isomorphic-git.org/https://github.com/login/device/code)", {
       method: "POST",
       headers: { "Accept": "application/json" },
       body: new URLSearchParams({ client_id: CLIENT_ID, scope: "repo" }),
@@ -152,7 +159,7 @@ async function startDeviceFlow() {
     const deadline = Date.now() + (d.expires_in || 900) * 1000;
     while (Date.now() < deadline) {
       await new Promise(r => setTimeout(r, interval));
-      const tr = await fetch("https://cors.isomorphic-git.org/https://github.com/login/oauth/access_token", {
+      const tr = await fetch("[https://cors.isomorphic-git.org/https://github.com/login/oauth/access_token](https://cors.isomorphic-git.org/https://github.com/login/oauth/access_token)", {
         method: "POST",
         headers: { "Accept": "application/json" },
         body: new URLSearchParams({
@@ -181,80 +188,6 @@ function setLocked(v) {
   $("btn-lock-editor").textContent = v ? "🔒" : "🔓";
   if (S.session) S.session.setReadOnly(v || S.session.mode === "ro");
 }
-
-function showDeployOverlay(title, subtitle) {
-  isDeploying = true;
-  document.querySelectorAll("button").forEach(b => b.disabled = true);
-  
-  $("deploy-spinner").hidden = false;
-  $("deploy-timer").hidden = true;
-  $("deploy-success").hidden = true;
-  
-  $("deploy-title").textContent = title;
-  $("deploy-subtitle").textContent = subtitle;
-  show($("deploy-overlay"));
-}
-
-async function startDeployProcess(projectId) {
-  showDeployOverlay("Pushing to GitHub...", "Committing files to your repository.");
-  await new Promise(r => setTimeout(r, 800));
-
-  $("deploy-title").textContent = "Building on GitHub Pages...";
-  $("deploy-subtitle").textContent = "Waiting for the live site to update.";
-  $("deploy-spinner").hidden = true;
-  $("deploy-timer").hidden = false;
-  
-  let seconds = 120;
-  $("deploy-timer").textContent = `${seconds}s`;
-  
-  let timerDone = false;
-  const countdown = setInterval(() => {
-    if (timerDone) return;
-    seconds--;
-    if (seconds > 0) {
-      $("deploy-timer").textContent = `${seconds}s`;
-    } else {
-      $("deploy-timer").textContent = "Wait...";
-      $("deploy-subtitle").textContent = "Taking longer than usual, but still building...";
-      clearInterval(countdown);
-    }
-  }, 1000);
-
-  try {
-    let built = false;
-    for (let i = 0; i < 24; i++) { 
-      const b = await gh(`/repos/${REPO}/pages/builds/latest`).catch(() => null);
-      
-      if (b?.status === "built") { built = true; break; }
-      if (b?.status === "errored") { throw new Error("Deploy failed. Check GitHub Actions."); }
-      await new Promise(r => setTimeout(r, 5000));
-    }
-    
-    timerDone = true;
-    clearInterval(countdown);
-    
-    if (built) {
-      $("deploy-title").textContent = "✅ Website Updated!";
-      $("deploy-subtitle").textContent = "Your changes are now live.";
-    } else {
-      $("deploy-title").textContent = "Still Building...";
-      $("deploy-subtitle").textContent = "GitHub is taking a long time, but your code is saved.";
-    }
-  } catch (e) {
-    timerDone = true;
-    clearInterval(countdown);
-    $("deploy-title").textContent = "Deploy Issue";
-    $("deploy-subtitle").textContent = e.message;
-  } finally {
-    $("deploy-timer").hidden = true;
-    $("deploy-success").hidden = false;
-    document.querySelectorAll("button").forEach(b => b.disabled = false);
-  }
-}
-
-$("btn-deploy-refresh").onclick = () => {
-  window.location.reload();
-};
 
 function route() {
   if (!S.token) { show($("view-signin")); hide($("view-projects")); hide($("view-editor")); return; }
@@ -299,16 +232,14 @@ function renderProjects() {
       <div class="muted small">${p.id}</div>
       <div class="actions">
         <button data-act="edit">Edit</button>
-        <button data-act="preview">Live Preview</button>
+        <button data-act="preview">Preview</button>
         <button data-act="copy-src">Copy source URL</button>
         <button data-act="copy-ai">Copy AI instructions</button>
-        <button data-act="delete" class="danger push-action">Delete</button>
       </div>
     </div>
   `).join("");
   list.querySelectorAll(".card").forEach(card => {
     const id = card.dataset.id;
-    const p = S.manifest.projects.find(x => x.id === id);
     card.querySelector('[data-act=edit]').onclick = () => location.hash = `#/p/${id}`;
     card.querySelector('[data-act=preview]').onclick = () => window.open(`${PAGES_BASE}/projects/${id}/?v=${Date.now()}`, "_blank");
     card.querySelector('[data-act=copy-src]').onclick = () => {
@@ -328,105 +259,51 @@ function renderProjects() {
         toast("URLs copied", "ok");
       }
     };
-    card.querySelector('[data-act=delete]').onclick = () => {
-      openConfirm(`Are you sure you want to delete "${p.name}"? All files will be permanently removed from GitHub.`, () => deleteProject(id));
-    };
-    if (isDeploying) {
-        card.querySelectorAll("button").forEach(b => b.disabled = true);
-    }
   });
 }
 
-async function deleteProject(id) {
-  if (isDeploying) return;
-  const p = S.manifest.projects.find(x => x.id === id);
-  if (!p) return;
-  
-  showDeployOverlay("Deleting Project...", "Removing files from GitHub.");
-  try {
-    const changes = [];
-    const metaFile = await getFile(`projects/${id}/meta.json`);
-    if (metaFile) {
-      const meta = JSON.parse(metaFile.content);
-      for (const f of meta.files) {
-        changes.push({ path: `projects/${id}/${f.path}`, content: null });
-      }
-    }
-    
-    changes.push({ path: `projects/${id}/meta.json`, content: null });
-    changes.push({ path: `projects/${id}/source.txt`, content: null });
-    
-    const newManifest = {
-      ...S.manifest,
-      updatedAt: new Date().toISOString(),
-      projects: S.manifest.projects.filter(x => x.id !== id)
-    };
-    S.manifest = newManifest;
-    renderProjects(); 
-    
-    changes.push({ path: "manifest.json", content: JSON.stringify(newManifest, null, 2) });
-    await commitFiles(changes, `Delete project ${id}`);
-    
-    await startDeployProcess(id);
-  } catch (e) {
-    hide($("deploy-overlay"));
-    isDeploying = false;
-    toast("Delete failed: " + e.message, "err");
-    await showProjects();
-  }
-}
-
 async function newProject() {
-  if (isDeploying) return;
   const name = prompt("Project name:");
   if (!name) return;
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   const id = `${slug}-${Math.random().toString(36).slice(2, 6)}`;
   const folder = `projects/${id}`;
-  
   const meta = {
-    version: 1, id, name, entry: "HTML/index.html",
+    version: 1, id, name, entry: "index.html",
     files: [
-      { path: "HTML/index.html", type: "html" },
-      { path: "CSS/style.css", type: "css" },
-      { path: "JS/app.js", type: "js" },
+      { path: "index.html", type: "html" },
+      { path: "css/style.css", type: "css" },
+      { path: "js/app.js", type: "js" },
     ],
   };
-  
-  const html = `<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<link rel="stylesheet" href="../CSS/style.css">\n</head>\n<body>\n<h1>${escapeHtml(name)}</h1>\n<script src="../JS/app.js"><\/script>\n</body>\n</html>\n`;
+  const html = `<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<link rel="stylesheet" href="css/style.css">\n</head>\n<body>\n<h1>${escapeHtml(name)}</h1>\n<script src="js/app.js"><\/script>\n</body>\n</html>\n`;
   const css = `body{font-family:system-ui;background:#111;color:#eee;padding:2rem}\n`;
   const js = `console.log("${escapeHtml(name)} ready");\n`;
-  
-  const source = buildSource({ name, id, entry: "HTML/index.html" }, meta.files.map(f => ({
+  const source = buildSource({ name, id, entry: "index.html" }, meta.files.map(f => ({
     path: f.path,
-    content: f.path === "HTML/index.html" ? html : f.path === "CSS/style.css" ? css : js,
+    content: f.path === "index.html" ? html : f.path === "css/style.css" ? css : js,
+    isBinary: false,
   })));
-  
   const newManifest = {
     version: 1,
     updatedAt: new Date().toISOString(),
-    projects: [...(S.manifest?.projects || []), { id, name, folder, entry: "HTML/index.html", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }],
+    projects: [...(S.manifest?.projects || []), { id, name, folder, entry: "index.html", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }],
   };
-  S.manifest = newManifest;
-  renderProjects(); 
-  
-  showDeployOverlay("Creating Project...", "Pushing new files to GitHub.");
   try {
+    showDeployBanner();
     await commitFiles([
       { path: `${folder}/meta.json`, content: JSON.stringify(meta, null, 2) },
-      { path: `${folder}/HTML/index.html`, content: html },
-      { path: `${folder}/CSS/style.css`, content: css },
-      { path: `${folder}/JS/app.js`, content: js },
+      { path: `${folder}/index.html`, content: html },
+      { path: `${folder}/css/style.css`, content: css },
+      { path: `${folder}/js/app.js`, content: js },
       { path: `${folder}/source.txt`, content: source },
       { path: "manifest.json", content: JSON.stringify(newManifest, null, 2) },
     ], `Create project ${id}`);
-    
-    await startDeployProcess(id);
-  } catch (e) {
-    hide($("deploy-overlay"));
-    isDeploying = false;
-    toast("Create failed: " + e.message, "err");
+    toast("Created. Deploying…", "ok");
+    pollPages(id);
     await showProjects();
+  } catch (e) {
+    toast("Create failed: " + e.message, "err");
   }
 }
 
@@ -444,16 +321,6 @@ async function openProject(id) {
     }
     S.project = { id, ...meta, files, metaSha: metaFile.sha };
     $("editor-title").textContent = meta.name;
-    
-    if (S.project.entry === "index.html") {
-        $("btn-migrate").style.display = "block";
-    } else {
-        $("btn-migrate").style.display = "none";
-    }
-
-    // Get the last edited file for this project
-    const lastFile = localStorage.getItem(`lastFile_${id}`);
-
     if (!S.session) S.session = new EditorSession({
       host: $("cm-host"),
       tree: $("file-tree"),
@@ -462,24 +329,13 @@ async function openProject(id) {
       onPlay: playProject,
       onQuickPreview: quickPreview,
       onPatch: openPatch,
-      onModeChange: (mode) => { 
-        const btn = $("btn-mode");
-        if (mode === "ro") {
-          btn.textContent = "👁 Read-Only";
-          btn.className = "mode-read";
-          document.body.classList.add("read-mode");
-        } else {
-          btn.textContent = "✏️ Editing";
-          btn.className = "mode-edit";
-          document.body.classList.remove("read-mode");
-        }
-      },
+      onUpload: () => $("file-upload-input").click(),
+      onModeChange: (mode) => { $("btn-mode").textContent = mode === "ro" ? "Edit" : "Read"; },
       getLocked: isLocked,
     });
-    
-    // Pass the last edited file to the session loader
-    S.session.load(S.project, lastFile);
+    S.session.load(S.project);
     setLocked(isLocked());
+    $("btn-mode").textContent = "Edit";
   } catch (e) {
     $("editor-title").textContent = "Error";
     toast(e.message, "err");
@@ -491,63 +347,113 @@ function closeEditor() {
   S.project = null;
 }
 
-async function migrateProject() {
-    if (isDeploying) return;
-    if (!S.project || !S.session) return;
-    const html = S.session.getContent("index.html");
-    if (!html) return toast("index.html not found", "err");
-    
-    let newHtml = html.replace(/href="css\//g, 'href="../CSS/').replace(/href="CSS\//g, 'href="../CSS/');
-    newHtml = newHtml.replace(/src="js\//g, 'src="../JS/').replace(/src="JS\//g, 'src="../JS/');
-    
-    S.session.updateFile("HTML/index.html", newHtml);
-    S.session.deleteFile("index.html");
-    S.project.entry = "HTML/index.html";
-    
-    $("btn-migrate").style.display = "none";
-    await saveProject();
+// Handle local file uploads (.txt, .json, .svg, images, html, css, js)
+$("file-upload-input").onchange = async (e) => {
+  const files = [...e.target.files];
+  e.target.value = "";
+  if (!files.length || !S.session) return;
+
+  const folder = prompt("Folder to upload into (leave blank for root, e.g. images or assets/icons):", "");
+  if (folder === null) return;
+  const prefix = folder.trim().replace(/^\/+|\/+$/g, "");
+
+  for (const file of files) {
+    const path = prefix ? `${prefix}/${file.name}` : file.name;
+    if (isImagePath(path)) {
+      const b64 = await readAsBase64(file);
+      S.session.addUploadedFile(path, b64, true);
+    } else {
+      const text = await file.text();
+      S.session.addUploadedFile(path, text, false);
+    }
+  }
+  toast(`Added ${files.length} file(s). Hit Save to commit.`, "ok");
+};
+
+function readAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = String(reader.result);
+      resolve(res.slice(res.indexOf(",") + 1));
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
 }
 
 async function saveProject() {
-  if (isDeploying) return;
   if (isLocked()) return toast("Locked", "err");
   if (!S.project || !S.session) return;
-  
   const id = S.project.id;
   const folder = `projects/${id}`;
   const changed = S.session.getChangedFiles();
-  if (!changed.length) return toast("Nothing to save");
-  
+  const deleted = S.session.getDeletedFiles();
+  if (!changed.length && !deleted.length) return toast("Nothing to save");
+
   const fileList = S.session.getFileList();
   const meta = {
     version: 1, id, name: S.project.name, entry: S.project.entry,
     files: fileList.map(f => ({ path: f.path, type: f.type })),
   };
-  const source = buildSource({ name: S.project.name, id, entry: S.project.entry },
-    fileList.map(f => ({ path: f.path, content: S.session.getContent(f.path) })));
-  
+  const source = buildSource(
+    { name: S.project.name, id, entry: S.project.entry },
+    fileList.map(f => ({
+      path: f.path,
+      content: S.session.getContent(f.path),
+      isBinary: S.session.isBinary(f.path),
+    }))
+  );
   const newManifest = {
     ...S.manifest,
     updatedAt: new Date().toISOString(),
     projects: S.manifest.projects.map(p => p.id === id ? { ...p, updatedAt: new Date().toISOString() } : p),
   };
-  S.manifest = newManifest;
+
+  const changes = changed.map(c => ({
+    path: `${folder}/${c.path}`,
+    content: c.content,
+    isBinary: c.isBinary,
+  }));
+  for (const delPath of deleted) {
+    changes.push({ path: `${folder}/${delPath}`, content: null });
+  }
+  changes.push({ path: `${folder}/source.txt`, content: source, isBinary: false });
+  changes.push({ path: `${folder}/meta.json`, content: JSON.stringify(meta, null, 2), isBinary: false });
+  changes.push({ path: "manifest.json", content: JSON.stringify(newManifest, null, 2), isBinary: false });
   
-  const changes = changed.map(c => ({ path: `${folder}/${c.path}`, content: c.content }));
-  changes.push({ path: `${folder}/source.txt`, content: source });
-  changes.push({ path: `${folder}/meta.json`, content: JSON.stringify(meta, null, 2) });
-  changes.push({ path: "manifest.json", content: JSON.stringify(newManifest, null, 2) });
-  
-  showDeployOverlay("Pushing to GitHub...", "Saving your code to the repository.");
-  
+  const btns = document.querySelectorAll("button");
+  btns.forEach(b => b.disabled = true);
   try {
-    await commitFiles(changes, `Update ${id}: ${changed.map(c => c.path).join(", ")}`);
+    showDeployBanner();
+    const summary = [...changed.map(c => c.path), ...deleted.map(d => `-${d}`)].join(", ");
+    await commitFiles(changes, `Update ${id}: ${summary}`);
     S.session.markSaved();
-    await startDeployProcess(id);
+    S.manifest = newManifest;
+    toast("Saved.", "ok");
+    pollPages(id);
   } catch (e) {
-    hide($("deploy-overlay"));
-    isDeploying = false;
     toast("Save failed: " + e.message, "err");
+    hideDeployBanner();
+  } finally {
+    btns.forEach(b => b.disabled = false);
+  }
+}
+
+async function pollPages(id) {
+  try {
+    for (let i = 0; i < 20; i++) {
+      const b = await gh(`/repos/${REPO}/pages/builds/latest`).catch(() => null);
+      if (b?.status === "built") { 
+        hideDeployBanner();
+        toast("Deploy successful!", "ok"); 
+        return; 
+      }
+      await new Promise(r => setTimeout(r, 5000));
+    }
+    hideDeployBanner();
+  } catch {
+    hideDeployBanner();
   }
 }
 
@@ -558,24 +464,37 @@ function playProject() {
 
 function quickPreview() {
   if (!S.project || !S.session) return;
-  const files = S.session.getFileList().map(f => ({ path: f.path, content: S.session.getContent(f.path) }));
+  const files = S.session.getFileList().map(f => ({
+    path: f.path,
+    content: S.session.getContent(f.path),
+    isBinary: S.session.isBinary(f.path),
+  }));
   const html = composeHtml(S.project.entry, files);
   const blob = new Blob([html], { type: "text/html" });
   window.open(URL.createObjectURL(blob), "_blank");
 }
 
 function composeHtml(entry, files) {
-  const byPath = Object.fromEntries(files.map(f => [f.path, f.content]));
-  let html = byPath[entry] || "";
+  const byPath = Object.fromEntries(files.map(f => [f.path, f]));
+  let html = byPath[entry]?.content || "";
   html = html.replace(/<link[^>]*href=["']([^"']+\.css)["'][^>]*>/gi, (m, href) => {
-    let clean = href.replace(/^\.\//, '').replace(/^\.\.\//, '');
-    const match = files.find(f => f.path === clean || f.path.endsWith('/' + clean) || f.path.endsWith(clean));
-    return match ? `<style>\n${match.content}\n</style>` : m;
+    const f = byPath[href.replace(/^\.?\//, "")];
+    return f ? `<style>\n${f.content}\n</style>` : m;
   });
   html = html.replace(/<script[^>]*src=["']([^"']+\.js)["'][^>]*><\/script>/gi, (m, src) => {
-    let clean = src.replace(/^\.\//, '').replace(/^\.\.\//, '');
-    const match = files.find(f => f.path === clean || f.path.endsWith('/' + clean) || f.path.endsWith(clean));
-    return match ? `<script>\n${match.content}\n</script>` : m;
+    const f = byPath[src.replace(/^\.?\//, "")];
+    return f ? `<script>\n${f.content}\n</script>` : m;
+  });
+  // Inline local images as data URIs for quick preview
+  html = html.replace(/src=["']([^"']+\.(png|jpg|jpeg|gif|webp|ico|svg))["']/gi, (m, src, ext) => {
+    const clean = src.replace(/^\.?\//, "");
+    const f = byPath[clean];
+    if (!f) return m;
+    if (ext.toLowerCase() === "svg") {
+      return `src="data:image/svg+xml;utf8,${encodeURIComponent(f.content)}"`;
+    }
+    const mime = ext.toLowerCase() === "jpg" ? "jpeg" : ext.toLowerCase();
+    return `src="data:image/${mime};base64,${f.content}"`;
   });
   return html;
 }
@@ -595,7 +514,9 @@ function parseAndPreviewPatch() {
   const text = $("patch-input").value;
   try {
     const blocks = parsePatch(text);
-    const files = S.session.getFileList().map(f => ({ path: f.path, content: S.session.getContent(f.path) }));
+    const files = S.session.getFileList()
+      .filter(f => !S.session.isBinary(f.path))
+      .map(f => ({ path: f.path, content: S.session.getContent(f.path) }));
     const result = applyPatch(files, blocks, { dryRun: true });
     patchPreview = result;
     renderDiff(result.changes);
@@ -647,6 +568,8 @@ $("btn-device-signin").onclick = startDeviceFlow;
 $("btn-signout").onclick = signOut;
 $("btn-new-project").onclick = newProject;
 $("btn-back").onclick = () => { location.hash = ""; };
+$("btn-toggle-tree").onclick = () => $("file-tree").classList.toggle("open");
+$("btn-format-top").onclick = () => { if (S.session) S.session.formatDocument(); };
 $("btn-save").onclick = saveProject;
 $("btn-play").onclick = playProject;
 $("btn-quick-preview").onclick = quickPreview;
@@ -657,46 +580,6 @@ $("btn-patch-apply").onclick = applyPatchNow;
 $("btn-lock").onclick = () => setLocked(!isLocked());
 $("btn-lock-editor").onclick = () => setLocked(!isLocked());
 $("btn-mode").onclick = () => { if (S.session) S.session.toggleMode(); };
-$("btn-format-top").onclick = () => { if (S.session) S.session.formatDocument(); };
-$("btn-migrate").onclick = migrateProject;
-
-$("btn-toggle-files").onclick = () => {
-  const wrap = $("file-tree-wrap");
-  const isOpen = wrap.classList.toggle("open");
-  $("btn-toggle-files").textContent = isOpen ? "[<]" : "[>]";
-};
-
-$("btn-add-file").onclick = () => {
-  if (!S.project || !S.session) return;
-  if (isDeploying) return;
-  
-  const name = prompt("File name (e.g., about.html, theme.css, utils.js):");
-  if (!name) return;
-  
-  const lower = name.toLowerCase();
-  
-  // FIX: Strip any accidental folder paths the user might have typed
-  let baseName = name;
-  if (baseName.includes("/")) baseName = baseName.split("/").pop();
-  
-  let path = "";
-  if (lower.endsWith(".html")) path = "HTML/" + baseName;
-  else if (lower.endsWith(".css")) path = "CSS/" + baseName;
-  else if (lower.endsWith(".js")) path = "JS/" + baseName;
-  else return toast("Only .html, .css, and .js files are supported.", "err");
-
-  if (S.session.getFileList().find(f => f.path === path)) {
-      return toast("File already exists.", "err");
-  }
-
-  let content = "";
-  if (path.endsWith(".html")) content = `<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n</head>\n<body>\n\n</body>\n</html>\n`;
-  if (path.endsWith(".css")) content = `/* ${path} */\n`;
-  if (path.endsWith(".js")) content = `// ${path}\n`;
-
-  S.session.addFile(path, content);
-  toast("File created. Hit Save to push to GitHub.", "ok");
-};
 
 document.body.classList.toggle("locked", isLocked());
 $("btn-lock").textContent = isLocked() ? "🔒" : "🔓";

@@ -6,6 +6,7 @@ import { foldGutter, codeFolding } from "@codemirror/language";
 import { html } from "@codemirror/lang-html";
 import { css as cssLang } from "@codemirror/lang-css";
 import { javascript } from "@codemirror/lang-javascript";
+import { json } from "@codemirror/lang-json";
 import { xml } from "@codemirror/lang-xml";
 import { oneDark } from "@codemirror/theme-one-dark";
 
@@ -15,17 +16,31 @@ import * as estreeParser from "prettier/plugins/estree";
 import * as htmlParser from "prettier/plugins/html";
 import * as postcssParser from "prettier/plugins/postcss";
 
+const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "ico"]);
+const isImage = (path) => IMAGE_EXTS.has(path.split(".").pop().toLowerCase());
+
 const langFor = (path) => {
   const ext = path.split(".").pop().toLowerCase();
   if (ext === "html" || ext === "htm") return html();
   if (ext === "css") return cssLang();
   if (ext === "js" || ext === "mjs") return javascript();
+  if (ext === "json") return json();
   if (ext === "xml" || ext === "svg") return xml();
   return [];
 };
 
+const starterTemplate = (path) => {
+  const ext = path.split(".").pop().toLowerCase();
+  if (ext === "html" || ext === "htm") return "<!DOCTYPE html>\n<html>\n<head>\n    <meta charset=\"utf-8\">\n</head>\n<body>\n\n</body>\n</html>\n";
+  if (ext === "css") return "/* styles */\n";
+  if (ext === "js" || ext === "mjs") return "// script\n";
+  if (ext === "json") return "{\n    \n}\n";
+  if (ext === "svg") return "<svg xmlns=\"[http://www.w3.org/2000/svg](http://www.w3.org/2000/svg)\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\">\n    <circle cx=\"50\" cy=\"50\" r=\"40\" fill=\"#2f81f7\" />\n</svg>\n";
+  return "";
+};
+
 export class EditorSession {
-  constructor({ host, tree, toolbar, onSave, onPlay, onQuickPreview, onPatch, onModeChange, getLocked }) {
+  constructor({ host, tree, toolbar, onSave, onPlay, onQuickPreview, onPatch, onUpload, onModeChange, getLocked }) {
     this.host = host;
     this.tree = tree;
     this.toolbar = toolbar;
@@ -33,38 +48,34 @@ export class EditorSession {
     this.onPlay = onPlay;
     this.onQuickPreview = onQuickPreview;
     this.onPatch = onPatch;
+    this.onUpload = onUpload;
     this.onModeChange = onModeChange;
     this.getLocked = getLocked;
     this.mode = "ro";
     this.readOnlyC = new Compartment();
     this.activeFile = null;
-    this.states = new Map(); 
+    this.states = new Map(); // path -> { content, original, sha, state, isBinary }
+    this.deleted = new Set(); // paths deleted since last save
     this.view = null;
     this.modifier = null; 
     this.searchState = null;
-    
-    if (!this.host.querySelector("#read-watermark")) {
-      const wm = document.createElement("div");
-      wm.id = "read-watermark";
-      wm.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>`;
-      this.host.appendChild(wm);
-    }
-
     this.buildToolbar();
   }
 
-  load(project, lastFile = null) {
+  load(project) {
     this.project = project;
     this.states.clear();
+    this.deleted.clear();
     for (const f of project.files) {
-      this.states.set(f.path, { content: f.content, original: f.content, sha: f.sha, deleted: false });
+      this.states.set(f.path, {
+        content: f.content,
+        original: f.content,
+        sha: f.sha,
+        isBinary: Boolean(f.isBinary || isImage(f.path)),
+      });
     }
-    
-    // Choose the file to open (last file if it exists, otherwise the first file)
-    const first = project.files[0];
-    const fileToOpen = (lastFile && this.states.has(lastFile)) ? lastFile : (first ? first.path : null);
-    
-    if (fileToOpen) this.openFile(fileToOpen);
+    const first = project.files.find(f => f.path === "index.html") || project.files[0];
+    if (first) this.openFile(first.path);
     this.renderTree();
     this.setMode("ro");
   }
@@ -90,6 +101,7 @@ export class EditorSession {
 
   ensureView() {
     if (this.view) return;
+    this.host.innerHTML = "";
     this.view = new EditorView({
       parent: this.host,
       state: EditorState.create({
@@ -111,9 +123,29 @@ export class EditorSession {
   }
 
   openFile(path) {
-    this.ensureView();
     const entry = this.states.get(path);
     if (!entry) return;
+    this.activeFile = path;
+
+    if (entry.isBinary) {
+      if (this.view) { this.view.destroy(); this.view = null; }
+      const ext = path.split(".").pop().toLowerCase();
+      const mime = ext === "jpg" ? "jpeg" : ext;
+      const src = `data:image/${mime};base64,${entry.content}`;
+      this.host.innerHTML = `
+        <div class="img-preview-pane">
+          <img src="${src}" alt="${path}">
+          <code>&lt;img src="${path}" alt=""&gt;</code>
+          <button id="btn-copy-img-tag">Copy &lt;img&gt; tag</button>
+        </div>`;
+      this.host.querySelector("#btn-copy-img-tag").onclick = () => {
+        navigator.clipboard.writeText(`<img src="${path}" alt="">`);
+      };
+      this.renderTree();
+      return;
+    }
+
+    this.ensureView();
     if (!entry.state) {
       entry.state = EditorState.create({
         doc: entry.content,
@@ -133,11 +165,6 @@ export class EditorSession {
       });
     }
     this.view.setState(entry.state);
-    this.activeFile = path;
-    
-    // Remember this file for the next time the project is opened
-    if (this.project) localStorage.setItem(`lastFile_${this.project.id}`, path);
-    
     this.renderTree();
   }
 
@@ -152,52 +179,116 @@ export class EditorSession {
     }
   }
 
+  createNewFile(defaultPrefix = "") {
+    if (this.getLocked()) return;
+    const raw = prompt("New file path (e.g. notes.txt, data.json, icons/logo.svg):", defaultPrefix);
+    if (!raw) return;
+    const path = raw.trim().replace(/^\/+|\/+$/g, "");
+    if (!path) return;
+    if (this.states.has(path)) {
+      this.openFile(path);
+      return;
+    }
+    if (isImage(path)) {
+      alert("Use the Upload button to add binary images (.png, .jpg, etc.).");
+      return;
+    }
+    this.deleted.delete(path);
+    this.states.set(path, {
+      content: starterTemplate(path),
+      original: null,
+      sha: null,
+      isBinary: false,
+    });
+    this.openFile(path);
+    this.setMode("edit");
+  }
+
+  createNewFolder() {
+    if (this.getLocked()) return;
+    const folder = prompt("New folder path (e.g. assets or components/nav):");
+    if (!folder) return;
+    const clean = folder.trim().replace(/^\/+|\/+$/g, "");
+    if (!clean) return;
+    this.createNewFile(`${clean}/`);
+  }
+
+  addUploadedFile(path, content, isBinary) {
+    this.deleted.delete(path);
+    this.states.set(path, {
+      content,
+      original: null,
+      sha: null,
+      isBinary,
+    });
+    this.openFile(path);
+  }
+
   renderTree() {
-    const paths = [...this.states.entries()].filter(([p, e]) => !e.deleted).map(([p]) => p).sort();
-    const rootFiles = [];
-    const folders = {};
-    
+    const paths = [...this.states.keys()].sort();
+    const groups = {};
+
     for (const p of paths) {
+      let group;
       if (p.includes("/")) {
-        let dir = p.slice(0, p.lastIndexOf("/"));
-        
-        // FIX: Merge any case-insensitive folder duplicates (like js/ and JS/)
-        const lowerDir = dir.toLowerCase();
-        if (lowerDir === 'html' || lowerDir === 'css' || lowerDir === 'js') {
-           dir = dir.toUpperCase();
-        }
-        
-        (folders[dir] ||= []).push(p);
+        group = p.slice(0, p.lastIndexOf("/")) + "/";
+      } else if (p.endsWith(".html") || p.endsWith(".htm")) {
+        group = "HTML/";
       } else {
-        rootFiles.push(p);
+        group = "ROOT/";
       }
+      (groups[group] ||= []).push(p);
     }
 
-    const html = [];
+    const html = [
+      `<div class="tree-actions">
+        <button id="tree-new-file" title="New File">+ File</button>
+        <button id="tree-new-folder" title="New Folder">+ Folder</button>
+        <button id="tree-upload" title="Upload Files or Images">Upload</button>
+      </div>`
+    ];
+
     const renderFile = (f) => {
       const active = f === this.activeFile ? " active" : "";
       const dirty = this.states.get(f)?.content !== this.states.get(f)?.original ? " ●" : "";
       const name = f.includes("/") ? f.slice(f.lastIndexOf("/") + 1) : f;
-      return `<div class="file${active}" data-path="${f}">${name}${dirty}</div>`;
+      const canDel = f !== (this.project?.entry || "index.html");
+      const delBtn = canDel ? `<button class="del-file" data-del="${f}" title="Delete">×</button>` : "";
+      return `<div class="file${active}" data-path="${f}"><span class="fname">${name}${dirty}</span>${delBtn}</div>`;
     };
 
-    for (const f of rootFiles) html.push(renderFile(f));
-    for (const [dir, files] of Object.entries(folders)) {
-      html.push(`<div class="group">${dir}/</div>`);
-      for (const f of files) {
+    const orderedGroups = Object.keys(groups).sort((a, b) => {
+      if (a === "HTML/") return -1;
+      if (b === "HTML/") return 1;
+      if (a === "ROOT/") return -1;
+      if (b === "ROOT/") return 1;
+      return a.localeCompare(b);
+    });
+
+    for (const dir of orderedGroups) {
+      html.push(`<div class="group">${dir}</div>`);
+      for (const f of groups[dir]) {
         html.push(renderFile(f));
       }
     }
 
     this.tree.innerHTML = html.join("");
+    this.tree.querySelector("#tree-new-file").onclick = () => this.createNewFile();
+    this.tree.querySelector("#tree-new-folder").onclick = () => this.createNewFolder();
+    this.tree.querySelector("#tree-upload").onclick = () => this.onUpload?.();
+
     this.tree.querySelectorAll(".file").forEach(el => {
-      el.onclick = () => { 
-        this.openFile(el.dataset.path); 
-        
-        const wrap = document.getElementById("file-tree-wrap");
-        if (wrap) wrap.classList.remove("open");
-        const btn = document.getElementById("btn-toggle-files");
-        if (btn) btn.textContent = "[>]";
+      el.onclick = (e) => {
+        if (e.target.closest(".del-file")) return;
+        this.openFile(el.dataset.path);
+        this.tree.classList.remove("open");
+      };
+    });
+    this.tree.querySelectorAll(".del-file").forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const p = btn.dataset.del;
+        if (confirm(`Delete ${p}?`)) this.deleteFile(p);
       };
     });
   }
@@ -209,19 +300,18 @@ export class EditorSession {
   buildToolbar() {
     const tb = this.toolbar;
     tb.innerHTML = "";
-    const add = (label, act, editOnly = false) => {
+    const add = (label, act, cls = "") => {
       const b = document.createElement("button");
       b.textContent = label;
-      if (editOnly) b.className = "edit-only";
+      if (cls) b.className = cls;
       b.onclick = () => { this.press(label, act); };
       tb.appendChild(b);
       return b;
     };
     const sep = () => { const s = document.createElement("div"); s.className = "sep"; tb.appendChild(s); };
-    
     add("Ctrl", () => this.toggleModifier("ctrl"));
-    add("Shift", () => this.toggleModifier("shift"), true);
-    add("Tab", () => this.applyTab(), true);
+    add("Shift", () => this.toggleModifier("shift"));
+    add("Tab", () => this.applyTab());
     sep();
     add("←", () => this.arrow("left"));
     add("↑", () => this.arrow("up"));
@@ -229,31 +319,46 @@ export class EditorSession {
     add("↓", () => this.arrow("down"));
     sep();
     add("Search", () => this.toggleSearch());
-    add("Undo", () => this.cmd("undo"), true);
-    add("Redo", () => this.cmd("redo"), true);
+    add("Undo", () => this.cmd("undo"));
+    add("Redo", () => this.cmd("redo"));
     sep();
     add("Copy", () => this.cmd("copy"));
-    add("Cut", () => this.cmd("cut"), true);
-    add("Paste", () => this.paste(), true);
+    add("Cut", () => this.cmd("cut"));
+    add("Paste", () => this.paste());
     add("All", () => this.cmd("selectAll"));
     sep();
-    add("Format", () => this.formatDocument(), true); 
-    add("Save", () => this.onSave(), true); 
+    add("Format", () => this.formatDocument());
+    add("Save", () => this.onSave());
     add("▶", () => this.onPlay());
     add("👁", () => this.onQuickPreview());
-    add("Patch", () => this.onPatch(), true); 
+    add("Patch", () => this.onPatch());
     add("A-", () => this.fontDelta(-1));
     add("A+", () => this.fontDelta(+1));
   }
 
   async formatDocument() {
     if (!this.activeFile) return;
-    const content = this.states.get(this.activeFile).content;
+    const entry = this.states.get(this.activeFile);
+    if (!entry || entry.isBinary) return;
+
+    const content = entry.content;
     const ext = this.activeFile.split(".").pop().toLowerCase();
-    
+
+    if (ext === "json") {
+      try {
+        const formatted = JSON.stringify(JSON.parse(content), null, 4) + "\n";
+        this.updateFile(this.activeFile, formatted);
+        this.openFile(this.activeFile);
+      } catch (e) {
+        alert("Invalid JSON: " + e.message);
+      }
+      return;
+    }
+
     let parser = "babel";
-    if (ext === "html") parser = "html";
-    if (ext === "css") parser = "css";
+    if (ext === "html" || ext === "htm" || ext === "svg" || ext === "xml") parser = "html";
+    else if (ext === "css") parser = "css";
+    else if (ext !== "js" && ext !== "mjs") return;
 
     try {
       const formatted = await prettier.format(content, {
@@ -356,6 +461,7 @@ export class EditorSession {
   }
 
   cmd(name) {
+    if (!this.view) return;
     const mod = { copy: "c", cut: "x", paste: "v", selectAll: "a", undo: "z", redo: "y" }[name];
     if (!mod) return;
     const evt = new KeyboardEvent("keydown", {
@@ -372,6 +478,7 @@ export class EditorSession {
   }
 
   toggleSearch() {
+    if (!this.view) return;
     if (this.searchState) { this.closeSearch(); return; }
     const overlay = document.createElement("div");
     overlay.className = "search-overlay";
@@ -468,63 +575,69 @@ export class EditorSession {
   }
 
   getFileList() {
-    return [...this.states.entries()].filter(([p, e]) => !e.deleted).map(([path]) => ({
-      path,
-      type: path.endsWith(".html") ? "html" : path.endsWith(".css") ? "css" : path.endsWith(".js") ? "js" : path.endsWith(".svg") ? "svg" : "text",
-    }));
+    return [...this.states.entries()].map(([path, e]) => {
+      const ext = path.split(".").pop().toLowerCase();
+      let type = "text";
+      if (e.isBinary) type = "image";
+      else if (ext === "html" || ext === "htm") type = "html";
+      else if (ext === "css") type = "css";
+      else if (ext === "js" || ext === "mjs") type = "js";
+      else if (ext === "json") type = "json";
+      else if (ext === "svg" || ext === "xml") type = "svg";
+      return { path, type };
+    });
   }
 
+  isBinary(path) { return Boolean(this.states.get(path)?.isBinary); }
   getContent(path) { return this.states.get(path)?.content ?? ""; }
-  
+  getDeletedFiles() { return [...this.deleted]; }
+
   getChangedFiles() {
     const out = [];
     for (const [path, e] of this.states) {
-      if (e.deleted || e.content !== e.original) {
-        out.push({ path, content: e.deleted ? null : e.content, originalContent: e.original });
+      if (e.content !== e.original) {
+        out.push({ path, content: e.content, originalContent: e.original, isBinary: e.isBinary });
       }
     }
     return out;
   }
-  
+
   markSaved() {
     for (const e of this.states.values()) e.original = e.content;
+    this.deleted.clear();
     this.renderTree();
   }
-  
+
   updateFile(path, content) {
+    this.deleted.delete(path);
     const e = this.states.get(path);
     if (e) { 
       e.content = content; 
-      e.deleted = false;
       if (e.state) {
         e.state = e.state.update({ changes: { from: 0, to: e.state.doc.length, insert: content } }).state;
       }
+    } else {
+      this.states.set(path, { content, original: null, sha: null, isBinary: false });
     }
-    else this.states.set(path, { content, original: null, sha: null, deleted: false });
     if (this.activeFile === path) this.openFile(path);
+    this.renderTree();
   }
 
-  addFile(path, content) {
-    if (this.states.has(path)) return false;
-    this.states.set(path, { content, original: null, sha: null, deleted: false });
-    this.openFile(path);
-    return true;
-  }
-  
   deleteFile(path) {
-    const e = this.states.get(path);
-    if (e) {
-        e.deleted = true;
-        e.content = null;
+    const entry = this.states.get(path);
+    if (entry && entry.original !== null) {
+      this.deleted.add(path);
     }
+    this.states.delete(path);
     if (this.activeFile === path) {
       this.activeFile = null;
-      const first = this.getFileList()[0];
-      if (first) this.openFile(first.path);
+      const first = this.states.keys().next().value;
+      if (first) this.openFile(first);
+      else this.host.innerHTML = "";
     }
     this.renderTree();
   }
-  
+
   destroy() {
     if (this.view) { this.view.destroy(); this.view = null; }
     this.toolbar.innerHTML = "";

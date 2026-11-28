@@ -65,7 +65,11 @@ export function buildSource(project, files) {
   ];
   for (const f of sorted) {
     lines.push(`===== FILE: ${f.path} =====`);
-    lines.push(f.content.trimEnd());
+    if (f.isBinary) {
+      lines.push(`[BINARY IMAGE ASSET — reference in HTML/CSS as "${f.path}"]`);
+    } else {
+      lines.push(f.content.trimEnd());
+    }
     lines.push("");
   }
   lines.push("===== END =====");
