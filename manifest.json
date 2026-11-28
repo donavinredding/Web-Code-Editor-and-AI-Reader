@@ -1,14 +1,18 @@
 {
-  "version": 1,
-  "updatedAt": "2026-11-28T03:49:52.113Z",
-  "projects": [
+  "format_version": 2,
+  "header": {
+    "name": "50 States Planner",
+    "description": "50 States Planner web project",
+    "uuid": "c34a9d01-9f4a-4c2f-a9e8-50f671ed6f49",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 20, 0]
+  },
+  "modules": [
     {
-      "id": "50-states-planner-69ld",
-      "name": "50 states planner",
-      "folder": "projects/50-states-planner-69ld",
-      "entry": "index.html",
-      "createdAt": "2026-11-27T18:49:01.841Z",
-      "updatedAt": "2026-11-28T03:49:52.113Z"
+      "description": "50 States Planner project resources",
+      "type": "resources",
+      "uuid": "e72f28cd-7a22-4b1d-b4ee-8d3a31c7c2fb",
+      "version": [1, 0, 0]
     }
   ]
 }
