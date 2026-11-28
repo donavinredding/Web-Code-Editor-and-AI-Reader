@@ -35,7 +35,7 @@ const starterTemplate = (path) => {
   if (ext === "css") return "/* styles */\n";
   if (ext === "js" || ext === "mjs") return "// script\n";
   if (ext === "json") return "{\n    \n}\n";
-  if (ext === "svg") return "<svg xmlns=\"[http://www.w3.org/2000/svg](http://www.w3.org/2000/svg)\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\">\n    <circle cx=\"50\" cy=\"50\" r=\"40\" fill=\"#2f81f7\" />\n</svg>\n";
+  if (ext === "svg") return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\">\n    <circle cx=\"50\" cy=\"50\" r=\"40\" fill=\"#2f81f7\" />\n</svg>\n";
   return "";
 };
 
@@ -57,7 +57,7 @@ export class EditorSession {
     this.states = new Map(); // path -> { content, original, sha, state, isBinary }
     this.deleted = new Set(); // paths deleted since last save
     this.view = null;
-    this.modifier = null; 
+    this.modifier = null;
     this.searchState = null;
     this.buildToolbar();
   }
@@ -132,15 +132,25 @@ export class EditorSession {
       const ext = path.split(".").pop().toLowerCase();
       const mime = ext === "jpg" ? "jpeg" : ext;
       const src = `data:image/${mime};base64,${entry.content}`;
+      const canDel = path !== (this.project?.entry || "index.html");
       this.host.innerHTML = `
         <div class="img-preview-pane">
           <img src="${src}" alt="${path}">
           <code>&lt;img src="${path}" alt=""&gt;</code>
-          <button id="btn-copy-img-tag">Copy &lt;img&gt; tag</button>
+          <div class="img-preview-actions">
+            <button id="btn-copy-img-tag">Copy &lt;img&gt; tag</button>
+            ${canDel ? `<button id="btn-del-img" class="danger">Delete Image</button>` : ""}
+          </div>
         </div>`;
       this.host.querySelector("#btn-copy-img-tag").onclick = () => {
         navigator.clipboard.writeText(`<img src="${path}" alt="">`);
       };
+      const delBtn = this.host.querySelector("#btn-del-img");
+      if (delBtn) {
+        delBtn.onclick = () => {
+          if (confirm(`Delete image ${path}?`)) this.deleteFile(path);
+        };
+      }
       this.renderTree();
       return;
     }
@@ -165,6 +175,7 @@ export class EditorSession {
       });
     }
     this.view.setState(entry.state);
+    this.applyReadOnly();
     this.renderTree();
   }
 
@@ -293,6 +304,12 @@ export class EditorSession {
         e.stopPropagation();
         const p = btn.dataset.del;
         if (confirm(`Delete ${p}?`)) this.deleteFile(p);
+      };
+    });
+    this.tree.querySelectorAll(".del-folder").forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        this.deleteFolder(btn.dataset.delFolder);
       };
     });
   }
@@ -615,8 +632,8 @@ export class EditorSession {
   updateFile(path, content) {
     this.deleted.delete(path);
     const e = this.states.get(path);
-    if (e) { 
-      e.content = content; 
+    if (e) {
+      e.content = content;
       if (e.state) {
         e.state = e.state.update({ changes: { from: 0, to: e.state.doc.length, insert: content } }).state;
       }
@@ -628,12 +645,38 @@ export class EditorSession {
   }
 
   deleteFile(path) {
+    if (path === (this.project?.entry || "index.html")) return;
     const entry = this.states.get(path);
     if (entry && entry.original !== null) {
       this.deleted.add(path);
     }
     this.states.delete(path);
     if (this.activeFile === path) {
+      this.activeFile = null;
+      const first = this.states.keys().next().value;
+      if (first) this.openFile(first);
+      else this.host.innerHTML = "";
+    }
+    this.renderTree();
+  }
+
+  deleteFolder(folderGroup) {
+    if (this.getLocked()) return;
+    const prefix = folderGroup.endsWith("/") ? folderGroup : `${folderGroup}/`;
+    const entry = this.project?.entry || "index.html";
+    const targets = [...this.states.keys()].filter(p => p.startsWith(prefix) && p !== entry);
+    if (!targets.length) return;
+    if (!confirm(`Delete ${prefix} and its ${targets.length} file(s)?`)) return;
+
+    for (const p of targets) {
+      const entryObj = this.states.get(p);
+      if (entryObj && entryObj.original !== null) {
+        this.deleted.add(p);
+      }
+      this.states.delete(p);
+    }
+
+    if (this.activeFile && !this.states.has(this.activeFile)) {
       this.activeFile = null;
       const first = this.states.keys().next().value;
       if (first) this.openFile(first);
