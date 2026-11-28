@@ -53,14 +53,18 @@ export class EditorSession {
     this.buildToolbar();
   }
 
-  load(project) {
+  load(project, lastFile = null) {
     this.project = project;
     this.states.clear();
     for (const f of project.files) {
       this.states.set(f.path, { content: f.content, original: f.content, sha: f.sha, deleted: false });
     }
+    
+    // Choose the file to open (last file if it exists, otherwise the first file)
     const first = project.files[0];
-    if (first) this.openFile(first.path);
+    const fileToOpen = (lastFile && this.states.has(lastFile)) ? lastFile : (first ? first.path : null);
+    
+    if (fileToOpen) this.openFile(fileToOpen);
     this.renderTree();
     this.setMode("ro");
   }
@@ -130,6 +134,10 @@ export class EditorSession {
     }
     this.view.setState(entry.state);
     this.activeFile = path;
+    
+    // Remember this file for the next time the project is opened
+    if (this.project) localStorage.setItem(`lastFile_${this.project.id}`, path);
+    
     this.renderTree();
   }
 
@@ -151,7 +159,14 @@ export class EditorSession {
     
     for (const p of paths) {
       if (p.includes("/")) {
-        const dir = p.slice(0, p.lastIndexOf("/"));
+        let dir = p.slice(0, p.lastIndexOf("/"));
+        
+        // FIX: Merge any case-insensitive folder duplicates (like js/ and JS/)
+        const lowerDir = dir.toLowerCase();
+        if (lowerDir === 'html' || lowerDir === 'css' || lowerDir === 'js') {
+           dir = dir.toUpperCase();
+        }
+        
         (folders[dir] ||= []).push(p);
       } else {
         rootFiles.push(p);
@@ -179,7 +194,6 @@ export class EditorSession {
       el.onclick = () => { 
         this.openFile(el.dataset.path); 
         
-        // Mobile Fix: Close the sidebar and reset the button text
         const wrap = document.getElementById("file-tree-wrap");
         if (wrap) wrap.classList.remove("open");
         const btn = document.getElementById("btn-toggle-files");

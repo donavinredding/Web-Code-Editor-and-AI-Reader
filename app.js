@@ -451,6 +451,9 @@ async function openProject(id) {
         $("btn-migrate").style.display = "none";
     }
 
+    // Get the last edited file for this project
+    const lastFile = localStorage.getItem(`lastFile_${id}`);
+
     if (!S.session) S.session = new EditorSession({
       host: $("cm-host"),
       tree: $("file-tree"),
@@ -473,7 +476,9 @@ async function openProject(id) {
       },
       getLocked: isLocked,
     });
-    S.session.load(S.project);
+    
+    // Pass the last edited file to the session loader
+    S.session.load(S.project, lastFile);
     setLocked(isLocked());
   } catch (e) {
     $("editor-title").textContent = "Error";
@@ -655,7 +660,6 @@ $("btn-mode").onclick = () => { if (S.session) S.session.toggleMode(); };
 $("btn-format-top").onclick = () => { if (S.session) S.session.formatDocument(); };
 $("btn-migrate").onclick = migrateProject;
 
-// --- FILE TOGGLE BUTTON LOGIC ---
 $("btn-toggle-files").onclick = () => {
   const wrap = $("file-tree-wrap");
   const isOpen = wrap.classList.toggle("open");
@@ -670,14 +674,16 @@ $("btn-add-file").onclick = () => {
   if (!name) return;
   
   const lower = name.toLowerCase();
-  let path = name;
   
-  if (lower.endsWith(".html") && !path.startsWith("HTML/")) path = "HTML/" + path;
-  else if (lower.endsWith(".css") && !path.startsWith("CSS/")) path = "CSS/" + path;
-  else if (lower.endsWith(".js") && !path.startsWith("JS/")) path = "JS/" + path;
-  else if (!lower.endsWith(".html") && !lower.endsWith(".css") && !lower.endsWith(".js")) {
-      return toast("Only .html, .css, and .js files are supported.", "err");
-  }
+  // FIX: Strip any accidental folder paths the user might have typed
+  let baseName = name;
+  if (baseName.includes("/")) baseName = baseName.split("/").pop();
+  
+  let path = "";
+  if (lower.endsWith(".html")) path = "HTML/" + baseName;
+  else if (lower.endsWith(".css")) path = "CSS/" + baseName;
+  else if (lower.endsWith(".js")) path = "JS/" + baseName;
+  else return toast("Only .html, .css, and .js files are supported.", "err");
 
   if (S.session.getFileList().find(f => f.path === path)) {
       return toast("File already exists.", "err");
