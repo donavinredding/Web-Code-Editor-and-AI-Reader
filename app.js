@@ -19,7 +19,7 @@ const S = {
   session: null,   
 };
 
-// Global Lock to prevent overlapping saves
+// Global Lock to prevent overlapping saves/creates/deletes
 let isDeploying = false;
 
 const $ = (id) => document.getElementById(id);
@@ -196,6 +196,7 @@ function setLocked(v) {
   if (S.session) S.session.setReadOnly(v || S.session.mode === "ro");
 }
 
+// THIS IS THE FIX: Lock every button on the screen
 function setDeploying(state) {
   isDeploying = state;
   document.querySelectorAll("button").forEach(b => b.disabled = state);
@@ -276,6 +277,11 @@ function renderProjects() {
     card.querySelector('[data-act=delete]').onclick = () => {
       openConfirm(`Are you sure you want to delete "${p.name}"? All files will be permanently removed from GitHub.`, () => deleteProject(id));
     };
+    
+    // FIX: If a deploy is happening, make sure these new buttons are also disabled
+    if (isDeploying) {
+        card.querySelectorAll("button").forEach(b => b.disabled = true);
+    }
   });
 }
 
@@ -299,21 +305,26 @@ async function deleteProject(id) {
     changes.push({ path: `projects/${id}/meta.json`, content: null });
     changes.push({ path: `projects/${id}/source.txt`, content: null });
     
+    // UPDATE LOCAL STATE IMMEDIATELY
     const newManifest = {
       ...S.manifest,
       updatedAt: new Date().toISOString(),
       projects: S.manifest.projects.filter(x => x.id !== id)
     };
+    S.manifest = newManifest;
+    renderProjects(); // <--- Refreshes UI instantly so user sees it's gone
+    setDeploying(true); // <--- Re-locks the newly rendered buttons
+    
     changes.push({ path: "manifest.json", content: JSON.stringify(newManifest, null, 2) });
 
     await commitFiles(changes, `Delete project ${id}`);
-    S.manifest = newManifest;
     
     toast("Building on GitHub Pages...", "loading", true);
-    await showProjects();
     await pollPages();
   } catch (e) {
     toast("Delete failed: " + e.message, "err");
+    // Revert if it failed
+    await showProjects();
   } finally {
     setDeploying(false);
   }
@@ -345,13 +356,16 @@ async function newProject() {
     content: f.path === "HTML/index.html" ? html : f.path === "CSS/style.css" ? css : js,
   })));
   
+  // UPDATE LOCAL STATE IMMEDIATELY
   const newManifest = {
     version: 1,
     updatedAt: new Date().toISOString(),
     projects: [...(S.manifest?.projects || []), { id, name, folder, entry: "HTML/index.html", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }],
   };
+  S.manifest = newManifest;
+  renderProjects(); // <--- Refreshes UI instantly so user sees the new project
+  setDeploying(true); // <--- Re-locks the newly rendered buttons
   
-  setDeploying(true);
   toast("Creating project...", "loading", true);
   try {
     await commitFiles([
@@ -364,10 +378,11 @@ async function newProject() {
     ], `Create project ${id}`);
     
     toast("Building on GitHub Pages...", "loading", true);
-    await showProjects();
     await pollPages();
   } catch (e) {
     toast("Create failed: " + e.message, "err");
+    // Revert if it failed
+    await showProjects();
   } finally {
     setDeploying(false);
   }
@@ -444,13 +459,13 @@ async function migrateProject() {
     
     $("btn-migrate").style.display = "none";
     await saveProject();
-    toast("Project migrated to HTML/ folder!", "ok");
 }
 
 async function saveProject() {
   if (isDeploying) return toast("Please wait for the current deployment to finish.", "err");
   if (isLocked()) return toast("Locked", "err");
   if (!S.project || !S.session) return;
+  
   const id = S.project.id;
   const folder = `projects/${id}`;
   const changed = S.session.getChangedFiles();
@@ -463,11 +478,13 @@ async function saveProject() {
   };
   const source = buildSource({ name: S.project.name, id, entry: S.project.entry },
     fileList.map(f => ({ path: f.path, content: S.session.getContent(f.path) })));
+  
   const newManifest = {
     ...S.manifest,
     updatedAt: new Date().toISOString(),
     projects: S.manifest.projects.map(p => p.id === id ? { ...p, updatedAt: new Date().toISOString() } : p),
   };
+  S.manifest = newManifest;
   
   const changes = changed.map(c => ({ path: `${folder}/${c.path}`, content: c.content }));
   changes.push({ path: `${folder}/source.txt`, content: source });
@@ -480,7 +497,6 @@ async function saveProject() {
   try {
     await commitFiles(changes, `Update ${id}: ${changed.map(c => c.path).join(", ")}`);
     S.session.markSaved();
-    S.manifest = newManifest;
     
     toast("Building on GitHub Pages...", "loading", true);
     await pollPages();
