@@ -2,7 +2,23 @@ AI-CODE-BUNDLE v1
 project: 50 states planner
 id: 50-states-planner-69ld
 entry: HTML/index.html
-files: 5
+files: 7
+
+===== FILE: ai-instructions.txt =====
+You are working on a code project.
+
+Complete source bundle: {SOURCE_URL}
+Live preview: {PREVIEW_URL}
+
+Read the source first. Files are separated by "===== FILE: path =====" lines.
+
+To propose changes, reply ONLY with patch blocks in this exact format. No prose outside the blocks unless I ask.
+
+--- MODIFY PART OF A FILE ---
+
+```patch
+FILE: path/to/file.ext
+replacement text
 
 ===== FILE: css/style.css =====
 :root{
@@ -1713,6 +1729,22 @@ Rules:
 - Paths are relative to project root, forward slashes.
 - Do not nest code fences inside patch content.
 `;
+}
+
+===== FILE: manifest.json =====
+{
+  "version": 1,
+  "updatedAt": "2026-11-28T00:00:00.000Z",
+  "projects": [
+    {
+      "id": "50-states-planner-69ld",
+      "name": "50 States Planner",
+      "folder": "projects/50-states-planner-69ld",
+      "entry": "index.html",
+      "createdAt": "2026-11-28T00:00:00.000Z",
+      "updatedAt": "2026-11-28T00:00:00.000Z"
+    }
+  ]
 }
 
 ===== END =====

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "updatedAt": "2026-11-28T00:00:00.000Z",
+  "projects": [
+    {
+      "id": "50-states-planner-69ld",
+      "name": "50 States Planner",
+      "folder": "projects/50-states-planner-69ld",
+      "entry": "index.html",
+      "createdAt": "2026-11-28T00:00:00.000Z",
+      "updatedAt": "2026-11-28T00:00:00.000Z"
+    }
+  ]
+}

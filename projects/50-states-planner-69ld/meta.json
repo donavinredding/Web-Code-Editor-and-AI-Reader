@@ -23,6 +23,14 @@
     {
       "path": "JS/patch.js",
       "type": "js"
+    },
+    {
+      "path": "manifest.json",
+      "type": "json"
+    },
+    {
+      "path": "ai-instructions.txt",
+      "type": "text"
     }
   ]
 }
