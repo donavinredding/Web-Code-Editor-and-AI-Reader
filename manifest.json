@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-11-28T05:57:33.940Z",
+  "updatedAt": "2026-11-28T06:39:35.297Z",
   "projects": [
     {
       "id": "50-states-planner-69ld",
@@ -9,6 +9,14 @@
       "entry": "index.html",
       "createdAt": "2026-11-28T00:00:00.000Z",
       "updatedAt": "2026-11-28T05:57:33.940Z"
+    },
+    {
+      "id": "testing-website-8cx3",
+      "name": "testing website",
+      "folder": "projects/testing-website-8cx3",
+      "entry": "index.html",
+      "createdAt": "2026-11-28T06:39:35.297Z",
+      "updatedAt": "2026-11-28T06:39:35.297Z"
     }
   ]
 }

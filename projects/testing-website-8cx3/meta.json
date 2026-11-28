@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "id": "testing-website-8cx3",
+  "name": "testing website",
+  "entry": "index.html",
+  "files": [
+    {
+      "path": "index.html",
+      "type": "html"
+    },
+    {
+      "path": "css/style.css",
+      "type": "css"
+    },
+    {
+      "path": "js/app.js",
+      "type": "js"
+    }
+  ]
+}
