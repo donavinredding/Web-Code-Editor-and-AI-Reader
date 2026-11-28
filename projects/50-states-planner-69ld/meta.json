@@ -15,6 +15,14 @@
     {
       "path": "HTML/index.html",
       "type": "html"
+    },
+    {
+      "path": "JS/editor.js",
+      "type": "js"
+    },
+    {
+      "path": "JS/patch.js",
+      "type": "js"
     }
   ]
 }
