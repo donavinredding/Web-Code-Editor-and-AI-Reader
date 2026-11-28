@@ -31,6 +31,10 @@
     {
       "path": "ai-instructions.txt",
       "type": "text"
+    },
+    {
+      "path": "deepseek-chat-data.txt",
+      "type": "text"
     }
   ]
 }
