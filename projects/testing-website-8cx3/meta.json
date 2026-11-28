@@ -7,6 +7,10 @@
     {
       "path": "index.html",
       "type": "html"
+    },
+    {
+      "path": "chatroomdata.html",
+      "type": "html"
     }
   ]
 }
