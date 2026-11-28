@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-11-27T23:59:28.083Z",
+  "updatedAt": "2026-11-28T00:15:21.095Z",
   "projects": [
     {
       "id": "50-states-planner-69ld",
@@ -9,14 +9,6 @@
       "entry": "index.html",
       "createdAt": "2026-11-27T18:49:01.841Z",
       "updatedAt": "2026-11-27T23:58:21.386Z"
-    },
-    {
-      "id": "testing-the-way-this-is-zv52",
-      "name": "testing the way this is",
-      "folder": "projects/testing-the-way-this-is-zv52",
-      "entry": "HTML/index.html",
-      "createdAt": "2026-11-27T23:59:28.083Z",
-      "updatedAt": "2026-11-27T23:59:28.083Z"
     }
   ]
 }
