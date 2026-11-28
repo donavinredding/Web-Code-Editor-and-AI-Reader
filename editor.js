@@ -43,7 +43,6 @@ export class EditorSession {
     this.modifier = null; 
     this.searchState = null;
     
-    // Add Watermark (SVG Eye) to editor host
     if (!this.host.querySelector("#read-watermark")) {
       const wm = document.createElement("div");
       wm.id = "read-watermark";
@@ -481,6 +480,13 @@ export class EditorSession {
     }
     else this.states.set(path, { content, original: null, sha: null, deleted: false });
     if (this.activeFile === path) this.openFile(path);
+  }
+
+  addFile(path, content) {
+    if (this.states.has(path)) return false;
+    this.states.set(path, { content, original: null, sha: null, deleted: false });
+    this.openFile(path);
+    return true;
   }
   
   deleteFile(path) {

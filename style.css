@@ -57,7 +57,10 @@ input:focus,textarea:focus{outline:none;border-color:var(--accent)}
 
 /* Editor */
 .editor-body{flex:1;display:flex;min-height:0;position:relative}
-#file-tree{width:180px;background:var(--bg2);border-right:1px solid var(--border);overflow:auto;flex-shrink:0;font-size:13px}
+#file-tree-wrap{width:180px;background:var(--bg2);border-right:1px solid var(--border);display:flex;flex-direction:column;flex-shrink:0;}
+.tree-header{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-bottom:1px solid var(--border);font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:1px;font-weight:bold;}
+.tree-header button{padding:0 8px;font-size:16px;background:var(--bg3);border:none;border-radius:4px;}
+#file-tree{flex:1;overflow:auto;font-size:13px;}
 #file-tree .file{padding:8px 10px;cursor:pointer;border-bottom:1px solid var(--border);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #file-tree .file.active{background:var(--bg3);color:var(--accent)}
 #file-tree .group{padding:6px 10px;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:1px}
@@ -91,8 +94,8 @@ body.read-mode #cm-host .cm-content { opacity: 0.5; }
 body.read-mode #cm-host .cm-cursor { border-left-color: #8b949e !important; }
 
 @media(max-width:600px){
-  #file-tree{width:auto;position:absolute;top:0;left:0;bottom:0;z-index:10;transform:translateX(-100%);transition:transform .2s}
-  #file-tree.open{transform:translateX(0);width:220px;box-shadow:2px 0 20px rgba(0,0,0,.5)}
+  #file-tree-wrap{width:auto;position:absolute;top:0;left:0;bottom:0;z-index:10;transform:translateX(-100%);transition:transform .2s;width:220px;}
+  #file-tree-wrap.open{transform:translateX(0);box-shadow:2px 0 20px rgba(0,0,0,.5)}
   .editor-bar .title { font-size: 14px; margin-right: 4px; }
   .editor-bar button { padding: 6px 8px; font-size: 13px; }
   #read-watermark { width: 200px; height: 200px; }
@@ -141,7 +144,8 @@ body.locked #btn-signout,
 body.locked #btn-new-project,
 body.locked #btn-quick-preview,
 body.locked #btn-format-top,
-body.locked #btn-migrate{display:none !important}
+body.locked #btn-migrate,
+body.locked #btn-add-file{display:none !important}
 body.locked #cm-host{opacity:.7;pointer-events:none}
 
 /* Modal */

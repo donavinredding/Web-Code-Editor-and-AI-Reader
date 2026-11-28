@@ -92,7 +92,13 @@
     <button id="btn-patch" title="Apply AI Patch">Patch</button>
   </header>
   <div class="editor-body">
-    <aside id="file-tree"></aside>
+    <div id="file-tree-wrap">
+      <div class="tree-header">
+        <span>Files</span>
+        <button id="btn-add-file" title="Add .html, .css, or .js file">+</button>
+      </div>
+      <aside id="file-tree"></aside>
+    </div>
     <div id="cm-host"></div>
   </div>
   <div id="toolbar" class="toolbar"></div>
@@ -111,7 +117,6 @@
   </div>
 </div>
 
-<!-- Delete Confirmation Modal -->
 <div id="confirm-modal" class="modal-overlay" hidden>
   <div class="modal-box">
     <h2>Delete Project?</h2>

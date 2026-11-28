@@ -19,33 +19,23 @@ const S = {
   session: null,   
 };
 
-// Global Lock to prevent overlapping saves/creates/deletes
 let isDeploying = false;
 
 const $ = (id) => document.getElementById(id);
 const show = (el) => el.removeAttribute("hidden");
 const hide = (el) => el.setAttribute("hidden", "");
 
-// Upgraded Toast System
 let toastTimeout;
 const toast = (msg, type = "", persistent = false) => {
   const t = $("toast");
   clearTimeout(toastTimeout);
-  
-  t.innerHTML = type === "loading" 
-    ? `<div class="spinner"></div> <span>${msg}</span>` 
-    : msg;
-    
+  t.innerHTML = type === "loading" ? `<div class="spinner"></div> <span>${msg}</span>` : msg;
   t.className = "toast " + type;
   show(t);
-  
-  if (!persistent) {
-    toastTimeout = setTimeout(() => hide(t), 4000);
-  }
+  if (!persistent) toastTimeout = setTimeout(() => hide(t), 4000);
 };
 const showErr = (msg) => { const e = $("signin-error"); e.textContent = msg; show(e); };
 
-// Modal Logic
 let confirmCallback = null;
 function openConfirm(text, callback) {
   $("confirm-modal-text").textContent = text;
@@ -80,11 +70,7 @@ async function gh(path, opts = {}) {
 async function getFile(path) {
   try {
     const d = await gh(`/repos/${REPO}/contents/${path}?ref=${BRANCH}`);
-    return {
-      path,
-      sha: d.sha,
-      content: decodeURIComponent(escape(atob(d.content.replace(/\n/g, "")))),
-    };
+    return { path, sha: d.sha, content: decodeURIComponent(escape(atob(d.content.replace(/\n/g, "")))) };
   } catch (e) {
     if (String(e.message).includes("404")) return null;
     throw e;
@@ -196,7 +182,6 @@ function setLocked(v) {
   if (S.session) S.session.setReadOnly(v || S.session.mode === "ro");
 }
 
-// THIS IS THE FIX: Lock every button on the screen
 function setDeploying(state) {
   isDeploying = state;
   document.querySelectorAll("button").forEach(b => b.disabled = state);
@@ -277,8 +262,6 @@ function renderProjects() {
     card.querySelector('[data-act=delete]').onclick = () => {
       openConfirm(`Are you sure you want to delete "${p.name}"? All files will be permanently removed from GitHub.`, () => deleteProject(id));
     };
-    
-    // FIX: If a deploy is happening, make sure these new buttons are also disabled
     if (isDeploying) {
         card.querySelectorAll("button").forEach(b => b.disabled = true);
     }
@@ -305,25 +288,22 @@ async function deleteProject(id) {
     changes.push({ path: `projects/${id}/meta.json`, content: null });
     changes.push({ path: `projects/${id}/source.txt`, content: null });
     
-    // UPDATE LOCAL STATE IMMEDIATELY
     const newManifest = {
       ...S.manifest,
       updatedAt: new Date().toISOString(),
       projects: S.manifest.projects.filter(x => x.id !== id)
     };
     S.manifest = newManifest;
-    renderProjects(); // <--- Refreshes UI instantly so user sees it's gone
-    setDeploying(true); // <--- Re-locks the newly rendered buttons
+    renderProjects(); 
+    setDeploying(true); 
     
     changes.push({ path: "manifest.json", content: JSON.stringify(newManifest, null, 2) });
 
     await commitFiles(changes, `Delete project ${id}`);
-    
     toast("Building on GitHub Pages...", "loading", true);
     await pollPages();
   } catch (e) {
     toast("Delete failed: " + e.message, "err");
-    // Revert if it failed
     await showProjects();
   } finally {
     setDeploying(false);
@@ -356,15 +336,14 @@ async function newProject() {
     content: f.path === "HTML/index.html" ? html : f.path === "CSS/style.css" ? css : js,
   })));
   
-  // UPDATE LOCAL STATE IMMEDIATELY
   const newManifest = {
     version: 1,
     updatedAt: new Date().toISOString(),
     projects: [...(S.manifest?.projects || []), { id, name, folder, entry: "HTML/index.html", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }],
   };
   S.manifest = newManifest;
-  renderProjects(); // <--- Refreshes UI instantly so user sees the new project
-  setDeploying(true); // <--- Re-locks the newly rendered buttons
+  renderProjects(); 
+  setDeploying(true); 
   
   toast("Creating project...", "loading", true);
   try {
@@ -381,7 +360,6 @@ async function newProject() {
     await pollPages();
   } catch (e) {
     toast("Create failed: " + e.message, "err");
-    // Revert if it failed
     await showProjects();
   } finally {
     setDeploying(false);
@@ -497,7 +475,6 @@ async function saveProject() {
   try {
     await commitFiles(changes, `Update ${id}: ${changed.map(c => c.path).join(", ")}`);
     S.session.markSaved();
-    
     toast("Building on GitHub Pages...", "loading", true);
     await pollPages();
   } catch (e) {
@@ -635,6 +612,37 @@ $("btn-lock-editor").onclick = () => setLocked(!isLocked());
 $("btn-mode").onclick = () => { if (S.session) S.session.toggleMode(); };
 $("btn-format-top").onclick = () => { if (S.session) S.session.formatDocument(); };
 $("btn-migrate").onclick = migrateProject;
+
+// Add File Button Logic
+$("btn-add-file").onclick = () => {
+  if (!S.project || !S.session) return;
+  if (isDeploying) return toast("Please wait for the current deployment to finish.", "err");
+  
+  const name = prompt("File name (e.g., about.html, theme.css, utils.js):");
+  if (!name) return;
+  
+  const lower = name.toLowerCase();
+  let path = name;
+  
+  if (lower.endsWith(".html") && !path.startsWith("HTML/")) path = "HTML/" + path;
+  else if (lower.endsWith(".css") && !path.startsWith("CSS/")) path = "CSS/" + path;
+  else if (lower.endsWith(".js") && !path.startsWith("JS/")) path = "JS/" + path;
+  else if (!lower.endsWith(".html") && !lower.endsWith(".css") && !lower.endsWith(".js")) {
+      return toast("Only .html, .css, and .js files are supported.", "err");
+  }
+
+  if (S.session.getFileList().find(f => f.path === path)) {
+      return toast("File already exists.", "err");
+  }
+
+  let content = "";
+  if (path.endsWith(".html")) content = `<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n</head>\n<body>\n\n</body>\n</html>\n`;
+  if (path.endsWith(".css")) content = `/* ${path} */\n`;
+  if (path.endsWith(".js")) content = `// ${path}\n`;
+
+  S.session.addFile(path, content);
+  toast("File created. Hit Save to push to GitHub.", "ok");
+};
 
 document.body.classList.toggle("locked", isLocked());
 $("btn-lock").textContent = isLocked() ? "🔒" : "🔓";
