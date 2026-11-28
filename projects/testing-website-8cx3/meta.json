@@ -7,14 +7,6 @@
     {
       "path": "index.html",
       "type": "html"
-    },
-    {
-      "path": "css/style.css",
-      "type": "css"
-    },
-    {
-      "path": "js/app.js",
-      "type": "js"
     }
   ]
 }
