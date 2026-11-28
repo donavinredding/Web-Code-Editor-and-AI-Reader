@@ -2,7 +2,7 @@ AI-CODE-BUNDLE v1
 project: 50 states planner
 id: 50-states-planner-69ld
 entry: HTML/index.html
-files: 3
+files: 5
 
 ===== FILE: css/style.css =====
 body{font-family:system-ui;background:#111;color:#eee;padding:2rem}
@@ -24,5 +24,11 @@ body{font-family:system-ui;background:#111;color:#eee;padding:2rem}
 
 ===== FILE: js/app.js =====
 console.log("50 states planner ready");
+
+===== FILE: JS/editor.js =====
+// JS/editor.js
+
+===== FILE: JS/patch.js =====
+// JS/patch.js
 
 ===== END =====
