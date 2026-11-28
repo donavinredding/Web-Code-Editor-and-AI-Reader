@@ -266,7 +266,11 @@ export class EditorSession {
     });
 
     for (const dir of orderedGroups) {
-      html.push(`<div class="group">${dir}</div>`);
+      const isDeletableFolder = dir !== "HTML/" && dir !== "ROOT/";
+      const folderDelBtn = isDeletableFolder
+        ? `<button class="del-folder" data-del-folder="${dir}" title="Delete folder and its files">×</button>`
+        : "";
+      html.push(`<div class="group"><span>${dir}</span>${folderDelBtn}</div>`);
       for (const f of groups[dir]) {
         html.push(renderFile(f));
       }

@@ -81,6 +81,73 @@ async function getFile(path) {
   }
 }
 
+async function deleteProject(id) {
+  if (isLocked()) return toast("Locked", "err");
+  const proj = S.manifest?.projects?.find(p => p.id === id);
+  const label = proj?.name || id;
+  if (!confirm(`Delete project "${label}" (${id}) and all of its files?`)) return;
+
+  const folder = proj?.folder || `projects/${id}`;
+  const changes = [];
+
+  try {
+    showDeployBanner();
+    const metaFile = await getFile(`${folder}/meta.json`);
+    if (metaFile) {
+      changes.push({ path: `${folder}/meta.json`, content: null });
+      changes.push({ path: `${folder}/source.txt`, content: null });
+      try {
+        const meta = JSON.parse(metaFile.content);
+        for (const f of (meta.files || [])) {
+          changes.push({ path: `${folder}/${f.path}`, content: null });
+        }
+      } catch {}
+    }
+
+    const dirListing = await gh(`/repos/${REPO}/contents/${folder}?ref=${BRANCH}`).catch(() => null);
+    if (Array.isArray(dirListing)) {
+      const collectPaths = async (items) => {
+        for (const item of items) {
+          if (item.type === "file") {
+            changes.push({ path: item.path, content: null });
+          } else if (item.type === "dir") {
+            const sub = await gh(`/repos/${REPO}/contents/${item.path}?ref=${BRANCH}`).catch(() => null);
+            if (Array.isArray(sub)) await collectPaths(sub);
+          }
+        }
+      };
+      await collectPaths(dirListing);
+    }
+
+    // Deduplicate paths
+    const uniqueChanges = [...new Map(changes.map(c => [c.path, c])).values()];
+
+    const newManifest = {
+      ...(S.manifest || { version: 1 }),
+      updatedAt: new Date().toISOString(),
+      projects: (S.manifest?.projects || []).filter(p => p.id !== id),
+    };
+    uniqueChanges.push({
+      path: "manifest.json",
+      content: JSON.stringify(newManifest, null, 2),
+      isBinary: false,
+    });
+
+    await commitFiles(uniqueChanges, `Delete project ${id}`);
+    S.manifest = newManifest;
+    if (S.project?.id === id) {
+      closeEditor();
+      location.hash = "";
+    }
+    toast("Project deleted. Deploying…", "ok");
+    pollPages(id);
+    await showProjects();
+  } catch (e) {
+    hideDeployBanner();
+    toast("Delete failed: " + e.message, "err");
+  }
+}
+
 async function commitFiles(changes, message) {
   if (!changes.length) return null;
   const refData = await gh(`/repos/${REPO}/git/ref/heads/${BRANCH}`);
@@ -235,6 +302,7 @@ function renderProjects() {
         <button data-act="preview">Preview</button>
         <button data-act="copy-src">Copy source URL</button>
         <button data-act="copy-ai">Copy AI instructions</button>
+        <button data-act="delete" class="danger">Delete</button>
       </div>
     </div>
   `).join("");
@@ -259,6 +327,7 @@ function renderProjects() {
         toast("URLs copied", "ok");
       }
     };
+    card.querySelector('[data-act=delete]').onclick = () => deleteProject(id);
   });
 }
 
