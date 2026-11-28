@@ -45,7 +45,7 @@ function hideDeployBanner() {
 }
 
 async function gh(path, opts = {}) {
-  const res = await fetch(`[https://api.github.com](https://api.github.com)${path}`, {
+  const res = await fetch(`https://api.github.com${path}`, {
     ...opts,
     headers: {
       "Accept": "application/vnd.github+json",
@@ -119,7 +119,6 @@ async function deleteProject(id) {
       await collectPaths(dirListing);
     }
 
-    // Deduplicate paths
     const uniqueChanges = [...new Map(changes.map(c => [c.path, c])).values()];
 
     const newManifest = {
@@ -196,7 +195,7 @@ function signOut() {
 
 async function usePat(pat) {
   S.token = pat;
-  const r = await fetch("[https://api.github.com/user](https://api.github.com/user)", {
+  const r = await fetch("https://api.github.com/user", {
     headers: { Authorization: `Bearer ${pat}`, Accept: "application/vnd.github+json" },
   });
   if (!r.ok) { showErr("Token rejected by GitHub."); S.token = null; return; }
@@ -213,7 +212,7 @@ async function startDeviceFlow() {
   show($("device-box"));
   $("device-status").textContent = "Requesting code…";
   try {
-    const r = await fetch("[https://cors.isomorphic-git.org/https://github.com/login/device/code](https://cors.isomorphic-git.org/https://github.com/login/device/code)", {
+    const r = await fetch("https://cors.isomorphic-git.org/https://github.com/login/device/code", {
       method: "POST",
       headers: { "Accept": "application/json" },
       body: new URLSearchParams({ client_id: CLIENT_ID, scope: "repo" }),
@@ -226,7 +225,7 @@ async function startDeviceFlow() {
     const deadline = Date.now() + (d.expires_in || 900) * 1000;
     while (Date.now() < deadline) {
       await new Promise(r => setTimeout(r, interval));
-      const tr = await fetch("[https://cors.isomorphic-git.org/https://github.com/login/oauth/access_token](https://cors.isomorphic-git.org/https://github.com/login/oauth/access_token)", {
+      const tr = await fetch("https://cors.isomorphic-git.org/https://github.com/login/oauth/access_token", {
         method: "POST",
         headers: { "Accept": "application/json" },
         body: new URLSearchParams({
@@ -416,7 +415,6 @@ function closeEditor() {
   S.project = null;
 }
 
-// Handle local file uploads (.txt, .json, .svg, images, html, css, js)
 $("file-upload-input").onchange = async (e) => {
   const files = [...e.target.files];
   e.target.value = "";
@@ -554,7 +552,6 @@ function composeHtml(entry, files) {
     const f = byPath[src.replace(/^\.?\//, "")];
     return f ? `<script>\n${f.content}\n</script>` : m;
   });
-  // Inline local images as data URIs for quick preview
   html = html.replace(/src=["']([^"']+\.(png|jpg|jpeg|gif|webp|ico|svg))["']/gi, (m, src, ext) => {
     const clean = src.replace(/^\.?\//, "");
     const f = byPath[clean];
