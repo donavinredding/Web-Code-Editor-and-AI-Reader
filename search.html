@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Search AI Sections</title>
+<style>
+  body { background: #0d1117; color: #e6edf3; font-family: -apple-system, sans-serif; padding: 20px; max-width: 800px; margin: auto; }
+  h1 { font-size: 20px; }
+  input, select { width: 100%; padding: 10px; background: #161b22; border: 1px solid #30363d; border-radius: 6px; color: white; font-size: 16px; margin-bottom: 15px; }
+  .card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 15px; margin-bottom: 15px; }
+  .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .badge { background: #2f81f7; color: white; padding: 4px 8px; border-radius: 4px; font-family: monospace; font-size: 13px; font-weight: bold; }
+  .path { color: #8b949e; font-family: monospace; font-size: 13px; }
+  .rules { background: #21262d; border-left: 3px solid #d29922; padding: 10px; font-size: 14px; margin: 10px 0; white-space: pre-wrap; }
+  .summary { font-size: 14px; color: #c9d1d9; margin-bottom: 10px; }
+  .actions { display: flex; gap: 10px; margin-top: 10px; }
+  button { background: #21262d; border: 1px solid #30363d; color: white; padding: 8px 12px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+  button:hover { background: #30363d; }
+  button.primary { background: #2f81f7; border-color: #2f81f7; }
+  button.primary:hover { background: #388bfd; }
+  pre { background: #161b22; padding: 15px; border-radius: 6px; overflow-x: auto; font-size: 12px; line-height: 1.5; white-space: pre-wrap; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+
+<div id="ui-mode">
+  <h1>Search AI Sections</h1>
+  <select id="project-select"><option value="">Loading projects...</option></select>
+  <input type="text" id="search-input" placeholder="Search ID, file, summary, or rules..." autocomplete="off">
+  
+  <div style="display:flex; gap:10px; margin-bottom:20px;">
+    <button id="btn-copy-link" class="primary">Copy AI Search Link</button>
+  </div>
+
+  <div id="results"></div>
+</div>
+
+<div id="raw-mode" class="hidden">
+  <pre id="raw-content"></pre>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const P = params.get("p");
+const Q = params.get("q") || "";
+const RAW = params.get("raw") === "1";
+const PAGES_BASE = location.origin + location.pathname.replace(/\/search\.html.*$/, "");
+
+let allSections = [];
+let projectName = "";
+
+async function init() {
+  if (RAW) {
+    $("ui-mode").classList.add("hidden");
+    $("raw-mode").classList.remove("hidden");
+    await loadProjectData();
+    renderRaw();
+  } else {
+    await loadManifest();
+    if (P) {
+      $("project-select").value = P;
+      await loadProjectData();
+    }
+    $("search-input").value = Q;
+    $("search-input").focus();
+  }
+}
+
+async function loadManifest() {
+  try {
+    const res = await fetch(PAGES_BASE + "/manifest.json");
+    const m = await res.json();
+    $("project-select").innerHTML = '<option value="">Select a project...</option>' + 
+      m.projects.map(p => `<option value="${p.id}">${p.name}</option>`).join("");
+      
+    $("project-select").onchange = async (e) => {
+      if (!e.target.value) return;
+      location.search = `?p=${e.target.value}&q=${encodeURIComponent($("search-input").value)}`;
+    };
+  } catch (e) {
+    $("project-select").innerHTML = '<option value="">Failed to load manifest</option>';
+  }
+}
+
+async function loadProjectData() {
+  if (!P) return;
+  $("results").innerHTML = "<p>Loading sections...</p>";
+  
+  try {
+    // Try loading the index.txt first
+    const idxRes = await fetch(`${PAGES_BASE}/projects/${P}/ai/index.txt`);
+    if (idxRes.ok) {
+      const text = await idxRes.text();
+      parseIndexText(text);
+    } else {
+      // Fallback: fetch source.txt and parse sections directly
+      const srcRes = await fetch(`${PAGES_BASE}/projects/${P}/source.txt`);
+      if (!srcRes.ok) throw new Error("No source found");
+      const srcText = await srcRes.text();
+      parseSourceFallback(srcText);
+    }
+  } catch (e) {
+    $("results").innerHTML = `<p style="color:#f85149">Error: ${e.message}</p>`;
+  }
+  
+  filterResults();
+}
+
+function parseIndexText(text) {
+  allSections = [];
+  const lines = text.split('\n');
+  projectName = "Project";
+  let current = null;
+  
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith("project: ")) projectName = line.replace("project: ", "").trim();
+    const m = /^\[SECTION:\s*([^\]]+)\]/.exec(line);
+    if (m) {
+      if (current) allSections.push(current);
+      current = { id: m[1], file: "", lines: "", summary: "", url: "", rules: "" };
+      continue;
+    }
+    if (current) {
+      if (line.startsWith("File: ")) current.file = line.replace("File: ", "").trim();
+      if (line.startsWith("Lines: ")) current.lines = line.replace("Lines: ", "").trim();
+      if (line.startsWith("Summary: ")) current.summary = line.replace("Summary: ", "").trim();
+      if (line.startsWith("Direct URL: ")) current.url = line.replace("Direct URL: ", "").trim();
+      if (line.startsWith("Rules:")) {
+        const ruleLines = [];
+        let j = i + 1;
+        while (j < lines.length && lines[j].startsWith("  ")) {
+          ruleLines.push(lines[j].trim());
+          j++;
+        }
+        current.rules = ruleLines.join('\n');
+      }
+    }
+  }
+  if (current) allSections.push(current);
+}
+
+function parseSourceFallback(text) {
+  allSections = [];
+  const files = text.split(/===== FILE: (.*?) =====/);
+  for (let i = 1; i < files.length; i += 2) {
+    const filePath = files[i];
+    const content = files[i+1];
+    const lines = content.split('\n');
+    let current = null;
+    let startL = 0;
+    
+    for (let l = 0; l < lines.length; l++) {
+      const startM = /(?:<!--|\/\*)\s*\[SECTION:\s*([^\]|]+)(?:\s*\|\s*Summary:\s*([^\]]+))?\]/i.exec(lines[l]);
+      if (startM) {
+        current = { id: startM[1], file: filePath, summary: startM[2] || "", lines: "", url: "", rules: "" };
+        startL = l + 1;
+      } else if (/(?:<!--|\/\*)\s*\[\/SECTION:/i.test(lines[l]) && current) {
+        current.lines = `${startL}-${l+1}`;
+        allSections.push(current);
+        current = null;
+      }
+    }
+  }
+}
+
+function renderRaw() {
+  let q = Q.toLowerCase();
+  const filtered = allSections.filter(s => 
+    !q || s.id.toLowerCase().includes(q) || s.file.toLowerCase().includes(q) || s.summary.toLowerCase().includes(q) || s.rules.toLowerCase().includes(q)
+  );
+  
+  const out = [
+    `AI-SEARCH-RESULTS v1`,
+    `project: ${projectName}`,
+    `query: "${Q}"`,
+    `matches: ${filtered.length}`,
+    "",
+  ];
+  
+  for (const s of filtered) {
+    out.push(`[SECTION: ${s.id}]`);
+    out.push(`File: ${s.file}`);
+    out.push(`Lines: ${s.lines}`);
+    out.push(`Summary: ${s.summary}`);
+    out.push(`Direct URL: ${s.url}`);
+    if (s.rules) {
+      out.push(`Rules:\n${s.rules.split('\n').map(l => '  ' + l).join('\n')}`);
+    }
+    out.push("");
+  }
+  
+  $("raw-content").textContent = out.join("\n");
+}
+
+function filterResults() {
+  if (RAW) return;
+  const q = $("search-input").value.toLowerCase();
+  
+  // Update URL silently
+  const newUrl = `?p=${P}&q=${encodeURIComponent(q)}`;
+  history.replaceState(null, "", newUrl);
+
+  const filtered = allSections.filter(s => 
+    !q || s.id.toLowerCase().includes(q) || s.file.toLowerCase().includes(q) || s.summary.toLowerCase().includes(q) || s.rules.toLowerCase().includes(q)
+  );
+
+  if (!filtered.length) {
+    $("results").innerHTML = "<p>No matching sections found.</p>";
+    return;
+  }
+
+  $("results").innerHTML = filtered.map(s => `
+    <div class="card">
+      <div class="header">
+        <span class="badge">${s.id}</span>
+        <span class="path">${s.file} (${s.lines})</span>
+      </div>
+      <div class="summary">${s.summary}</div>
+      ${s.rules ? `<div class="rules"><b>Rules:</b><br>${s.rules}</div>` : ""}
+      <div class="actions">
+        ${s.url ? `<a href="${s.url}" target="_blank"><button>Open .txt</button></a>` : ""}
+        <button class="primary" onclick="copyPrompt('${s.url}', '${s.id}')">Copy AI Prompt</button>
+      </div>
+    </div>
+  `).join("");
+}
+
+window.copyPrompt = (url, id) => {
+  const prompt = `Please read this code section: ${url}\n\nKeep in mind the rules for this section when making edits. When you provide changes, use the standard \`patch\` block format (FILE, SEARCH, REPLACE).`;
+  navigator.clipboard.writeText(prompt);
+  alert("Prompt copied to clipboard!");
+};
+
+$("search-input").oninput = filterResults;
+
+$("btn-copy-link").onclick = () => {
+  const q = $("search-input").value;
+  const link = `${location.origin}${location.pathname}?p=${P}&q=${encodeURIComponent(q)}&raw=1`;
+  navigator.clipboard.writeText(link);
+  alert("AI Search Link copied!");
+};
+
+init();
+</script>
+</body>
+</html>
