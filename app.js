@@ -364,7 +364,6 @@ async function deleteProject(id) {
       }
     }
     
-    // Delete index and sections folder
     changes.push({ path: `projects/${id}/ai/index.txt`, content: null });
     changes.push({ path: `projects/${id}/meta.json`, content: null });
     changes.push({ path: `projects/${id}/source.txt`, content: null });

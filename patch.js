@@ -1,10 +1,3 @@
-
----
-
-### 2. `patch.js`
-Replace the entire file. (Added the regex parsers for sections, the `AI-RULES.md` parser, and the index/section file generators).
-
-```javascript
 // patch.js — parse, apply, and generate source bundles
 
 export function parsePatch(text) {
@@ -79,8 +72,6 @@ export function buildSource(project, files) {
   return lines.join("\n") + "\n";
 }
 
-// --- NEW SECTION INDEXING SYSTEM ---
-
 export function parseSectionRules(rulesMarkdown) {
   const rules = {};
   if (!rulesMarkdown) return rules;
@@ -130,7 +121,6 @@ export function extractSections(project, files) {
       
       if (startMatch) {
         if (currentSection) {
-          // Unclosed previous section fallback
           currentSection.endLine = i;
           currentSection.code = codeBuffer.join('\n');
           sections.push(currentSection);
@@ -169,7 +159,6 @@ export function extractSections(project, files) {
     }
   }
 
-  // Handle duplicate section IDs safely
   const finalSections = [];
   for (const sec of sections) {
     counts[sec.id] = (counts[sec.id] || 0) + 1;
@@ -261,11 +250,7 @@ To propose changes, reply ONLY with patch blocks below:
 
 \`\`\`patch
 FILE: path/to/file.ext
-<<<<<<< SEARCH
 exact existing text
-=======
-replacement text
->>>>>>> REPLACE
 \`\`\`
 
 Replace/whole file:
