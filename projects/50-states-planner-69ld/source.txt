@@ -9,8 +9,10 @@ You are working on a code project.
 
 Complete source bundle: {SOURCE_URL}
 Live preview: {PREVIEW_URL}
+AI Section Index: {INDEX_URL}
 
-Read the source first. Files are separated by "===== FILE: path =====" lines.
+Read the Section Index first. It contains a catalog of every function, component, and block in this project, along with specific rules ("Keep in Mind / Do Not Touch") for each section. 
+The Index also provides direct links to standalone section `.txt` files so you can read only the specific code you need without hitting token limits.
 
 To propose changes, reply ONLY with patch blocks in this exact format. No prose outside the blocks unless I ask.
 
@@ -18,7 +20,7 @@ To propose changes, reply ONLY with patch blocks in this exact format. No prose 
 
 ```patch
 FILE: path/to/file.ext
-replacement text
+exact existing text (whitespace included)
 
 ===== FILE: all-original-files =====
 import { EditorState, Compartment } from "@codemirror/state";
@@ -1058,9 +1060,13 @@ input:focus,textarea:focus{outline:none;border-color:var(--accent)}
 #btn-mode.mode-read { background: var(--bg3); color: var(--muted); border-color: var(--border); }
 #btn-mode.mode-edit { background: var(--accent); color: #fff; border-color: var(--accent); }
 
-/* Mobile hides the top Format button */
+/* Mobile hides the top Format button, shows the File toggle */
 @media(max-width: 767px) {
   #btn-format-top { display: none !important; }
+  #btn-toggle-files { display: block !important; }
+}
+@media(min-width: 768px) {
+  #btn-toggle-files { display: none !important; }
 }
 
 /* Sign in */
@@ -1178,7 +1184,7 @@ body.locked #cm-host{opacity:.7;pointer-events:none}
 .modal-box p{margin:0 0 20px;color:var(--muted);line-height:1.5;}
 .modal-actions{display:flex;justify-content:flex-end;gap:10px;}
 
-/* --- NEW DEPLOY OVERLAY --- */
+/* --- DEPLOY OVERLAY --- */
 .deploy-overlay {
   position: fixed;
   inset: 0;
@@ -1310,6 +1316,8 @@ body.locked #cm-host{opacity:.7;pointer-events:none}
 <section id="view-editor" class="view" hidden>
   <header class="bar editor-bar">
     <button id="btn-back" title="Back">←</button>
+    <button id="btn-toggle-files" title="Toggle Files" style="display:none;">[>]</button>
+    
     <span id="editor-title" class="title"></span>
     <button id="btn-lock-editor" title="Lock Editor">🔓</button>
     <button id="btn-mode" title="Toggle Read/Edit Mode">Edit</button>
@@ -1360,7 +1368,6 @@ body.locked #cm-host{opacity:.7;pointer-events:none}
   </div>
 </div>
 
-<!-- THE DEPLOY OVERLAY -->
 <div id="deploy-overlay" class="deploy-overlay" hidden>
   <div class="deploy-box">
     <div id="deploy-spinner" class="spinner-large"></div>
@@ -1380,7 +1387,7 @@ body.locked #cm-host{opacity:.7;pointer-events:none}
 
 ===== FILE: js/app.js =====
 import { EditorSession } from "./editor.js";
-import { parsePatch, applyPatch, buildSource, buildAIInstructions } from "./patch.js";
+import { parsePatch, applyPatch, buildSource, buildAIInstructions, buildAiIndexAndSections } from "./patch.js";
 
 const CLIENT_ID = "REPLACE_WITH_YOUR_OAUTH_APP_CLIENT_ID"; 
 const REPO = location.hostname.split(".")[0] + "/" + location.pathname.split("/")[1];
@@ -1683,6 +1690,7 @@ function renderProjects() {
         <button data-act="preview">Live Preview</button>
         <button data-act="copy-src">Copy source URL</button>
         <button data-act="copy-ai">Copy AI instructions</button>
+        <button data-act="search">Search Sections</button>
         <button data-act="delete" class="danger push-action">Delete</button>
       </div>
     </div>
@@ -1692,6 +1700,7 @@ function renderProjects() {
     const p = S.manifest.projects.find(x => x.id === id);
     card.querySelector('[data-act=edit]').onclick = () => location.hash = `#/p/${id}`;
     card.querySelector('[data-act=preview]').onclick = () => window.open(`${PAGES_BASE}/projects/${id}/?v=${Date.now()}`, "_blank");
+    card.querySelector('[data-act=search]').onclick = () => window.open(`search.html?p=${id}`, "_blank");
     card.querySelector('[data-act=copy-src]').onclick = () => {
       navigator.clipboard.writeText(`${PAGES_BASE}/projects/${id}/source.txt`);
       toast("Source URL copied", "ok");
@@ -1699,13 +1708,17 @@ function renderProjects() {
     card.querySelector('[data-act=copy-ai]').onclick = async () => {
       const src = `${PAGES_BASE}/projects/${id}/source.txt`;
       const prev = `${PAGES_BASE}/projects/${id}/`;
+      const index = `${PAGES_BASE}/projects/${id}/ai/index.txt`;
       try {
         const generic = await (await fetch("ai-instructions.txt")).text();
-        const filled = generic.replaceAll("{SOURCE_URL}", src).replaceAll("{PREVIEW_URL}", prev);
+        const filled = generic
+          .replaceAll("{SOURCE_URL}", src)
+          .replaceAll("{PREVIEW_URL}", prev)
+          .replaceAll("{INDEX_URL}", index);
         await navigator.clipboard.writeText(filled);
         toast("AI instructions copied", "ok");
       } catch {
-        await navigator.clipboard.writeText(`Read source: ${src}\nPreview: ${prev}`);
+        await navigator.clipboard.writeText(`Read source: ${src}\nPreview: ${prev}\nIndex: ${index}`);
         toast("URLs copied", "ok");
       }
     };
@@ -1732,8 +1745,14 @@ async function deleteProject(id) {
       for (const f of meta.files) {
         changes.push({ path: `projects/${id}/${f.path}`, content: null });
       }
+      if (meta.aiSections) {
+        for (const sec of meta.aiSections) {
+          changes.push({ path: sec, content: null });
+        }
+      }
     }
     
+    changes.push({ path: `projects/${id}/ai/index.txt`, content: null });
     changes.push({ path: `projects/${id}/meta.json`, content: null });
     changes.push({ path: `projects/${id}/source.txt`, content: null });
     
@@ -1765,6 +1784,42 @@ async function newProject() {
   const id = `${slug}-${Math.random().toString(36).slice(2, 6)}`;
   const folder = `projects/${id}`;
   
+  const html = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../CSS/style.css">
+</head>
+<body>
+<!-- [SECTION: HEADER] | Summary: Main page header and title -->
+<h1>${escapeHtml(name)}</h1>
+<!-- [/SECTION: HEADER] -->
+
+<!-- [SECTION: APP-MOUNT] | Summary: Mount point for the application -->
+<div id="app"></div>
+<!-- [/SECTION: APP-MOUNT] -->
+
+<script src="../JS/app.js"><\/script>
+</body>
+</html>
+`;
+
+  const css = `/* [SECTION: RESET] | Summary: Base body styles and resets */
+body { font-family: system-ui; background: #111; color: #eee; padding: 2rem; }
+/* [/SECTION: RESET] */
+`;
+
+  const js = `/* [SECTION: INIT] | Summary: Application initialization logic */
+console.log("${escapeHtml(name)} ready");
+
+function init() {
+  // Setup logic here
+}
+
+init();
+/* [/SECTION: INIT] */
+`;
+
   const meta = {
     version: 1, id, name, entry: "HTML/index.html",
     files: [
@@ -1772,17 +1827,21 @@ async function newProject() {
       { path: "CSS/style.css", type: "css" },
       { path: "JS/app.js", type: "js" },
     ],
+    aiSections: []
   };
+
+  const projectObj = { name, id, entry: "HTML/index.html" };
+  const currentFiles = [
+    { path: "HTML/index.html", content: html },
+    { path: "CSS/style.css", content: css },
+    { path: "JS/app.js", content: js },
+  ];
+
+  const source = buildSource(projectObj, currentFiles);
+  const { indexContent, sectionFiles } = buildAiIndexAndSections(projectObj, currentFiles, PAGES_BASE);
   
-  const html = `<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<link rel="stylesheet" href="../CSS/style.css">\n</head>\n<body>\n<h1>${escapeHtml(name)}</h1>\n<script src="../JS/app.js"><\/script>\n</body>\n</html>\n`;
-  const css = `body{font-family:system-ui;background:#111;color:#eee;padding:2rem}\n`;
-  const js = `console.log("${escapeHtml(name)} ready");\n`;
-  
-  const source = buildSource({ name, id, entry: "HTML/index.html" }, meta.files.map(f => ({
-    path: f.path,
-    content: f.path === "HTML/index.html" ? html : f.path === "CSS/style.css" ? css : js,
-  })));
-  
+  meta.aiSections = sectionFiles.map(f => f.path);
+
   const newManifest = {
     version: 1,
     updatedAt: new Date().toISOString(),
@@ -1791,17 +1850,23 @@ async function newProject() {
   S.manifest = newManifest;
   renderProjects(); 
   
-  showDeployOverlay("Creating Project...", "Pushing new files to GitHub.");
+  showDeployOverlay("Creating Project...", "Pushing new files and AI index to GitHub.");
   try {
-    await commitFiles([
+    const changes = [
       { path: `${folder}/meta.json`, content: JSON.stringify(meta, null, 2) },
       { path: `${folder}/HTML/index.html`, content: html },
       { path: `${folder}/CSS/style.css`, content: css },
       { path: `${folder}/JS/app.js`, content: js },
       { path: `${folder}/source.txt`, content: source },
+      { path: `${folder}/ai/index.txt`, content: indexContent },
       { path: "manifest.json", content: JSON.stringify(newManifest, null, 2) },
-    ], `Create project ${id}`);
+    ];
     
+    for (const sf of sectionFiles) {
+      changes.push({ path: sf.path, content: sf.content });
+    }
+
+    await commitFiles(changes, `Create project ${id} with AI sections`);
     await startDeployProcess(id);
   } catch (e) {
     hide($("deploy-overlay"));
@@ -1832,7 +1897,6 @@ async function openProject(id) {
         $("btn-migrate").style.display = "none";
     }
 
-    // Get the last edited file for this project
     const lastFile = localStorage.getItem(`lastFile_${id}`);
 
     if (!S.session) S.session = new EditorSession({
@@ -1858,7 +1922,6 @@ async function openProject(id) {
       getLocked: isLocked,
     });
     
-    // Pass the last edited file to the session loader
     S.session.load(S.project, lastFile);
     setLocked(isLocked());
   } catch (e) {
@@ -1900,13 +1963,21 @@ async function saveProject() {
   if (!changed.length) return toast("Nothing to save");
   
   const fileList = S.session.getFileList();
-  const meta = {
-    version: 1, id, name: S.project.name, entry: S.project.entry,
-    files: fileList.map(f => ({ path: f.path, type: f.type })),
-  };
-  const source = buildSource({ name: S.project.name, id, entry: S.project.entry },
-    fileList.map(f => ({ path: f.path, content: S.session.getContent(f.path) })));
   
+  const currentFiles = fileList.map(f => ({
+    path: f.path,
+    content: S.session.getContent(f.path)
+  }));
+
+  const projectObj = { name: S.project.name, id: id, entry: S.project.entry };
+  const source = buildSource(projectObj, currentFiles);
+  const { indexContent, sectionFiles } = buildAiIndexAndSections(projectObj, currentFiles, PAGES_BASE);
+
+  const oldSections = S.project.aiSections || [];
+  const newSections = sectionFiles.map(f => f.path);
+  
+  const obsoleteSections = oldSections.filter(p => !newSections.includes(p));
+
   const newManifest = {
     ...S.manifest,
     updatedAt: new Date().toISOString(),
@@ -1914,16 +1985,31 @@ async function saveProject() {
   };
   S.manifest = newManifest;
   
+  const meta = {
+    version: 1, id, name: S.project.name, entry: S.project.entry,
+    files: fileList.map(f => ({ path: f.path, type: f.type })),
+    aiSections: newSections
+  };
+  
   const changes = changed.map(c => ({ path: `${folder}/${c.path}`, content: c.content }));
   changes.push({ path: `${folder}/source.txt`, content: source });
+  changes.push({ path: `${folder}/ai/index.txt`, content: indexContent });
   changes.push({ path: `${folder}/meta.json`, content: JSON.stringify(meta, null, 2) });
   changes.push({ path: "manifest.json", content: JSON.stringify(newManifest, null, 2) });
+
+  for (const sf of sectionFiles) {
+    changes.push({ path: sf.path, content: sf.content });
+  }
+  for (const ob of obsoleteSections) {
+    changes.push({ path: ob, content: null });
+  }
   
-  showDeployOverlay("Pushing to GitHub...", "Saving your code to the repository.");
+  showDeployOverlay("Pushing to GitHub...", "Saving code and rebuilding AI index.");
   
   try {
-    await commitFiles(changes, `Update ${id}: ${changed.map(c => c.path).join(", ")}`);
+    await commitFiles(changes, `Update ${id}: rebuild sections`);
     S.session.markSaved();
+    S.project.aiSections = newSections;
     await startDeployProcess(id);
   } catch (e) {
     hide($("deploy-overlay"));
@@ -2055,8 +2141,6 @@ $("btn-add-file").onclick = () => {
   if (!name) return;
   
   const lower = name.toLowerCase();
-  
-  // FIX: Strip any accidental folder paths the user might have typed
   let baseName = name;
   if (baseName.includes("/")) baseName = baseName.split("/").pop();
   
@@ -2694,23 +2778,185 @@ export function buildSource(project, files) {
   return lines.join("\n") + "\n";
 }
 
-export function buildAIInstructions({ sourceUrl, previewUrl }) {
+export function parseSectionRules(rulesMarkdown) {
+  const rules = {};
+  if (!rulesMarkdown) return rules;
+  
+  const lines = rulesMarkdown.split('\n');
+  let currentId = null;
+  let buffer = [];
+
+  const saveBuffer = () => {
+    if (currentId && buffer.length) {
+      rules[currentId] = buffer.join('\n').trim();
+    }
+  };
+
+  for (const line of lines) {
+    const match = /^#{2,4}\s*\[SECTION:\s*([^\]]+)\]/i.exec(line);
+    if (match) {
+      saveBuffer();
+      currentId = match[1].trim();
+      buffer = [];
+    } else if (currentId) {
+      buffer.push(line);
+    }
+  }
+  saveBuffer();
+  return rules;
+}
+
+export function extractSections(project, files) {
+  const rulesFile = files.find(f => f.path.endsWith("AI-RULES.md"));
+  const sectionRules = rulesFile ? parseSectionRules(rulesFile.content) : {};
+  
+  const sections = [];
+  const counts = {};
+
+  for (const file of files) {
+    if (file.path === "source.txt" || file.path.endsWith(".png") || file.path.endsWith(".jpg") || file.path.endsWith(".jpeg") || file.path.endsWith(".gif") || file.path.endsWith("AI-RULES.md")) continue;
+    
+    const lines = file.content.split('\n');
+    let currentSection = null;
+    let startLine = 0;
+    let codeBuffer = [];
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const startMatch = /(?:<!--|\/\*)\s*\[SECTION:\s*([^\]|]+)(?:\s*\|\s*Summary:\s*([^\]]+))?\]\s*(?:-->|\*\/)/i.exec(line);
+      
+      if (startMatch) {
+        if (currentSection) {
+          currentSection.endLine = i;
+          currentSection.code = codeBuffer.join('\n');
+          sections.push(currentSection);
+        }
+        
+        let secId = startMatch[1].trim();
+        let summary = startMatch[2] ? startMatch[2].trim() : "No summary provided";
+        
+        currentSection = {
+          id: secId,
+          file: file.path,
+          summary: summary,
+          startLine: i + 1,
+          endLine: 0,
+          chars: 0,
+          rules: sectionRules[secId] || "",
+          code: ""
+        };
+        codeBuffer = [];
+      } else if (/(?:<!--|\/\*)\s*\[\/SECTION:\s*([^\]]+)\]\s*(?:-->|\*\/)/i.test(line) && currentSection) {
+        currentSection.endLine = i + 1;
+        currentSection.code = codeBuffer.join('\n');
+        currentSection.chars = currentSection.code.length;
+        sections.push(currentSection);
+        currentSection = null;
+      } else if (currentSection) {
+        codeBuffer.push(line);
+      }
+    }
+    
+    if (currentSection) {
+      currentSection.endLine = lines.length;
+      currentSection.code = codeBuffer.join('\n');
+      currentSection.chars = currentSection.code.length;
+      sections.push(currentSection);
+    }
+  }
+
+  const finalSections = [];
+  for (const sec of sections) {
+    counts[sec.id] = (counts[sec.id] || 0) + 1;
+    const safeId = counts[sec.id] > 1 ? `${sec.id}-${counts[sec.id]}` : sec.id;
+    finalSections.push({ ...sec, safeId });
+  }
+  return finalSections;
+}
+
+export function buildAiIndexAndSections(project, files, pagesBase) {
+  const sections = extractSections(project, files);
+  const rulesFile = files.find(f => f.path.endsWith("AI-RULES.md"));
+  
+  const indexLines = [
+    "AI-SECTION-INDEX v1",
+    `project: ${project.name}`,
+    `id: ${project.id}`,
+    `entry: ${project.entry}`,
+    `source_bundle: ${pagesBase}/projects/${project.id}/source.txt`,
+    `total_files: ${files.length}`,
+    `total_sections: ${sections.length}`,
+    "",
+    "To modify a section, read its specific .txt file, then reply with a `patch` block targeting the original file path.",
+    "Always adhere to the specific section rules listed below.",
+    ""
+  ];
+
+  if (rulesFile) {
+    indexLines.push("=== GLOBAL PROJECT RULES ===");
+    indexLines.push(rulesFile.content.trim());
+    indexLines.push("============================");
+    indexLines.push("");
+  }
+
+  const sectionFiles = [];
+
+  for (const sec of sections) {
+    const sectionUrl = `${pagesBase}/projects/${project.id}/ai/sections/${sec.safeId}.txt`;
+    indexLines.push(`[SECTION: ${sec.id}]`);
+    indexLines.push(`File: ${sec.file}`);
+    indexLines.push(`Lines: ${sec.startLine}-${sec.endLine} (${sec.chars} chars)`);
+    indexLines.push(`Summary: ${sec.summary}`);
+    indexLines.push(`Direct URL: ${sectionUrl}`);
+    if (sec.rules) {
+      indexLines.push(`Rules:\n${sec.rules.split('\n').map(l => '  ' + l).join('\n')}`);
+    }
+    indexLines.push("");
+
+    const sectionContent = [
+      "AI-SECTION v1",
+      `project: ${project.name}`,
+      `id: ${project.id}`,
+      `section_id: ${sec.id}`,
+      `file: ${sec.file}`,
+      `lines: ${sec.startLine}-${sec.endLine}`,
+      `summary: ${sec.summary}`,
+      "",
+      "=== KEEP IN MIND / RULES FOR THIS SECTION ===",
+      sec.rules ? sec.rules : "No specific rules provided for this section.",
+      "",
+      "=== SECTION CODE ===",
+      sec.code.trimEnd(),
+      ""
+    ].join("\n");
+
+    sectionFiles.push({
+      path: `projects/${project.id}/ai/sections/${sec.safeId}.txt`,
+      content: sectionContent
+    });
+  }
+
+  return {
+    indexContent: indexLines.join("\n"),
+    sectionFiles: sectionFiles
+  };
+}
+
+export function buildAIInstructions({ sourceUrl, previewUrl, indexUrl }) {
   return `You are working on a code project.
 
 Complete source bundle: ${sourceUrl}
 Live preview: ${previewUrl}
+AI Section Index: ${indexUrl}
 
-Read the source first. Files are separated by "===== FILE: path =====" lines.
+Read the Section Index first. It contains a catalog of every function, component, and block in this project, along with specific rules ("Keep in Mind / Do Not Touch") for each section. 
+The Index also provides direct links to standalone section \`.txt\` files so you can read only the specific code you need without hitting token limits.
 
 To propose changes, reply ONLY with patch blocks below:
 
 \`\`\`patch
 FILE: path/to/file.ext
-<<<<<<< SEARCH
 exact existing text
-=======
-replacement text
->>>>>>> REPLACE
 \`\`\`
 
 Replace/whole file:
@@ -2739,7 +2985,7 @@ Rules:
 ===== FILE: manifest.json =====
 {
   "version": 1,
-  "updatedAt": "2026-11-28T00:00:00.000Z",
+  "updatedAt": "2026-11-29T06:06:38.011Z",
   "projects": [
     {
       "id": "50-states-planner-69ld",
@@ -2747,7 +2993,7 @@ Rules:
       "folder": "projects/50-states-planner-69ld",
       "entry": "index.html",
       "createdAt": "2026-11-28T00:00:00.000Z",
-      "updatedAt": "2026-11-28T00:00:00.000Z"
+      "updatedAt": "2026-11-28T07:06:09.560Z"
     }
   ]
 }

@@ -1,0 +1,10 @@
+AI-SECTION-INDEX v1
+project: 50 states planner
+id: 50-states-planner-69ld
+entry: HTML/index.html
+source_bundle: https://donavinredding.github.io/Web-Code-Editor-and-AI-Reader/projects/50-states-planner-69ld/source.txt
+total_files: 9
+total_sections: 0
+
+To modify a section, read its specific .txt file, then reply with a `patch` block targeting the original file path.
+Always adhere to the specific section rules listed below.

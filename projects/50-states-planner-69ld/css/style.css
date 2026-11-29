@@ -33,9 +33,13 @@ input:focus,textarea:focus{outline:none;border-color:var(--accent)}
 #btn-mode.mode-read { background: var(--bg3); color: var(--muted); border-color: var(--border); }
 #btn-mode.mode-edit { background: var(--accent); color: #fff; border-color: var(--accent); }
 
-/* Mobile hides the top Format button */
+/* Mobile hides the top Format button, shows the File toggle */
 @media(max-width: 767px) {
   #btn-format-top { display: none !important; }
+  #btn-toggle-files { display: block !important; }
+}
+@media(min-width: 768px) {
+  #btn-toggle-files { display: none !important; }
 }
 
 /* Sign in */
@@ -153,7 +157,7 @@ body.locked #cm-host{opacity:.7;pointer-events:none}
 .modal-box p{margin:0 0 20px;color:var(--muted);line-height:1.5;}
 .modal-actions{display:flex;justify-content:flex-end;gap:10px;}
 
-/* --- NEW DEPLOY OVERLAY --- */
+/* --- DEPLOY OVERLAY --- */
 .deploy-overlay {
   position: fixed;
   inset: 0;

@@ -2,8 +2,10 @@ You are working on a code project.
 
 Complete source bundle: {SOURCE_URL}
 Live preview: {PREVIEW_URL}
+AI Section Index: {INDEX_URL}
 
-Read the source first. Files are separated by "===== FILE: path =====" lines.
+Read the Section Index first. It contains a catalog of every function, component, and block in this project, along with specific rules ("Keep in Mind / Do Not Touch") for each section. 
+The Index also provides direct links to standalone section `.txt` files so you can read only the specific code you need without hitting token limits.
 
 To propose changes, reply ONLY with patch blocks in this exact format. No prose outside the blocks unless I ask.
 
@@ -11,4 +13,4 @@ To propose changes, reply ONLY with patch blocks in this exact format. No prose 
 
 ```patch
 FILE: path/to/file.ext
-replacement text
+exact existing text (whitespace included)

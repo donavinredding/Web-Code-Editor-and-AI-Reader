@@ -1,5 +1,5 @@
 import { EditorSession } from "./editor.js";
-import { parsePatch, applyPatch, buildSource, buildAIInstructions } from "./patch.js";
+import { parsePatch, applyPatch, buildSource, buildAIInstructions, buildAiIndexAndSections } from "./patch.js";
 
 const CLIENT_ID = "REPLACE_WITH_YOUR_OAUTH_APP_CLIENT_ID"; 
 const REPO = location.hostname.split(".")[0] + "/" + location.pathname.split("/")[1];
@@ -302,6 +302,7 @@ function renderProjects() {
         <button data-act="preview">Live Preview</button>
         <button data-act="copy-src">Copy source URL</button>
         <button data-act="copy-ai">Copy AI instructions</button>
+        <button data-act="search">Search Sections</button>
         <button data-act="delete" class="danger push-action">Delete</button>
       </div>
     </div>
@@ -311,6 +312,7 @@ function renderProjects() {
     const p = S.manifest.projects.find(x => x.id === id);
     card.querySelector('[data-act=edit]').onclick = () => location.hash = `#/p/${id}`;
     card.querySelector('[data-act=preview]').onclick = () => window.open(`${PAGES_BASE}/projects/${id}/?v=${Date.now()}`, "_blank");
+    card.querySelector('[data-act=search]').onclick = () => window.open(`search.html?p=${id}`, "_blank");
     card.querySelector('[data-act=copy-src]').onclick = () => {
       navigator.clipboard.writeText(`${PAGES_BASE}/projects/${id}/source.txt`);
       toast("Source URL copied", "ok");
@@ -318,13 +320,17 @@ function renderProjects() {
     card.querySelector('[data-act=copy-ai]').onclick = async () => {
       const src = `${PAGES_BASE}/projects/${id}/source.txt`;
       const prev = `${PAGES_BASE}/projects/${id}/`;
+      const index = `${PAGES_BASE}/projects/${id}/ai/index.txt`;
       try {
         const generic = await (await fetch("ai-instructions.txt")).text();
-        const filled = generic.replaceAll("{SOURCE_URL}", src).replaceAll("{PREVIEW_URL}", prev);
+        const filled = generic
+          .replaceAll("{SOURCE_URL}", src)
+          .replaceAll("{PREVIEW_URL}", prev)
+          .replaceAll("{INDEX_URL}", index);
         await navigator.clipboard.writeText(filled);
         toast("AI instructions copied", "ok");
       } catch {
-        await navigator.clipboard.writeText(`Read source: ${src}\nPreview: ${prev}`);
+        await navigator.clipboard.writeText(`Read source: ${src}\nPreview: ${prev}\nIndex: ${index}`);
         toast("URLs copied", "ok");
       }
     };
@@ -351,8 +357,14 @@ async function deleteProject(id) {
       for (const f of meta.files) {
         changes.push({ path: `projects/${id}/${f.path}`, content: null });
       }
+      if (meta.aiSections) {
+        for (const sec of meta.aiSections) {
+          changes.push({ path: sec, content: null });
+        }
+      }
     }
     
+    changes.push({ path: `projects/${id}/ai/index.txt`, content: null });
     changes.push({ path: `projects/${id}/meta.json`, content: null });
     changes.push({ path: `projects/${id}/source.txt`, content: null });
     
@@ -384,6 +396,42 @@ async function newProject() {
   const id = `${slug}-${Math.random().toString(36).slice(2, 6)}`;
   const folder = `projects/${id}`;
   
+  const html = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../CSS/style.css">
+</head>
+<body>
+<!-- [SECTION: HEADER] | Summary: Main page header and title -->
+<h1>${escapeHtml(name)}</h1>
+<!-- [/SECTION: HEADER] -->
+
+<!-- [SECTION: APP-MOUNT] | Summary: Mount point for the application -->
+<div id="app"></div>
+<!-- [/SECTION: APP-MOUNT] -->
+
+<script src="../JS/app.js"><\/script>
+</body>
+</html>
+`;
+
+  const css = `/* [SECTION: RESET] | Summary: Base body styles and resets */
+body { font-family: system-ui; background: #111; color: #eee; padding: 2rem; }
+/* [/SECTION: RESET] */
+`;
+
+  const js = `/* [SECTION: INIT] | Summary: Application initialization logic */
+console.log("${escapeHtml(name)} ready");
+
+function init() {
+  // Setup logic here
+}
+
+init();
+/* [/SECTION: INIT] */
+`;
+
   const meta = {
     version: 1, id, name, entry: "HTML/index.html",
     files: [
@@ -391,17 +439,21 @@ async function newProject() {
       { path: "CSS/style.css", type: "css" },
       { path: "JS/app.js", type: "js" },
     ],
+    aiSections: []
   };
+
+  const projectObj = { name, id, entry: "HTML/index.html" };
+  const currentFiles = [
+    { path: "HTML/index.html", content: html },
+    { path: "CSS/style.css", content: css },
+    { path: "JS/app.js", content: js },
+  ];
+
+  const source = buildSource(projectObj, currentFiles);
+  const { indexContent, sectionFiles } = buildAiIndexAndSections(projectObj, currentFiles, PAGES_BASE);
   
-  const html = `<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<link rel="stylesheet" href="../CSS/style.css">\n</head>\n<body>\n<h1>${escapeHtml(name)}</h1>\n<script src="../JS/app.js"><\/script>\n</body>\n</html>\n`;
-  const css = `body{font-family:system-ui;background:#111;color:#eee;padding:2rem}\n`;
-  const js = `console.log("${escapeHtml(name)} ready");\n`;
-  
-  const source = buildSource({ name, id, entry: "HTML/index.html" }, meta.files.map(f => ({
-    path: f.path,
-    content: f.path === "HTML/index.html" ? html : f.path === "CSS/style.css" ? css : js,
-  })));
-  
+  meta.aiSections = sectionFiles.map(f => f.path);
+
   const newManifest = {
     version: 1,
     updatedAt: new Date().toISOString(),
@@ -410,17 +462,23 @@ async function newProject() {
   S.manifest = newManifest;
   renderProjects(); 
   
-  showDeployOverlay("Creating Project...", "Pushing new files to GitHub.");
+  showDeployOverlay("Creating Project...", "Pushing new files and AI index to GitHub.");
   try {
-    await commitFiles([
+    const changes = [
       { path: `${folder}/meta.json`, content: JSON.stringify(meta, null, 2) },
       { path: `${folder}/HTML/index.html`, content: html },
       { path: `${folder}/CSS/style.css`, content: css },
       { path: `${folder}/JS/app.js`, content: js },
       { path: `${folder}/source.txt`, content: source },
+      { path: `${folder}/ai/index.txt`, content: indexContent },
       { path: "manifest.json", content: JSON.stringify(newManifest, null, 2) },
-    ], `Create project ${id}`);
+    ];
     
+    for (const sf of sectionFiles) {
+      changes.push({ path: sf.path, content: sf.content });
+    }
+
+    await commitFiles(changes, `Create project ${id} with AI sections`);
     await startDeployProcess(id);
   } catch (e) {
     hide($("deploy-overlay"));
@@ -451,7 +509,6 @@ async function openProject(id) {
         $("btn-migrate").style.display = "none";
     }
 
-    // Get the last edited file for this project
     const lastFile = localStorage.getItem(`lastFile_${id}`);
 
     if (!S.session) S.session = new EditorSession({
@@ -477,7 +534,6 @@ async function openProject(id) {
       getLocked: isLocked,
     });
     
-    // Pass the last edited file to the session loader
     S.session.load(S.project, lastFile);
     setLocked(isLocked());
   } catch (e) {
@@ -519,13 +575,21 @@ async function saveProject() {
   if (!changed.length) return toast("Nothing to save");
   
   const fileList = S.session.getFileList();
-  const meta = {
-    version: 1, id, name: S.project.name, entry: S.project.entry,
-    files: fileList.map(f => ({ path: f.path, type: f.type })),
-  };
-  const source = buildSource({ name: S.project.name, id, entry: S.project.entry },
-    fileList.map(f => ({ path: f.path, content: S.session.getContent(f.path) })));
   
+  const currentFiles = fileList.map(f => ({
+    path: f.path,
+    content: S.session.getContent(f.path)
+  }));
+
+  const projectObj = { name: S.project.name, id: id, entry: S.project.entry };
+  const source = buildSource(projectObj, currentFiles);
+  const { indexContent, sectionFiles } = buildAiIndexAndSections(projectObj, currentFiles, PAGES_BASE);
+
+  const oldSections = S.project.aiSections || [];
+  const newSections = sectionFiles.map(f => f.path);
+  
+  const obsoleteSections = oldSections.filter(p => !newSections.includes(p));
+
   const newManifest = {
     ...S.manifest,
     updatedAt: new Date().toISOString(),
@@ -533,16 +597,31 @@ async function saveProject() {
   };
   S.manifest = newManifest;
   
+  const meta = {
+    version: 1, id, name: S.project.name, entry: S.project.entry,
+    files: fileList.map(f => ({ path: f.path, type: f.type })),
+    aiSections: newSections
+  };
+  
   const changes = changed.map(c => ({ path: `${folder}/${c.path}`, content: c.content }));
   changes.push({ path: `${folder}/source.txt`, content: source });
+  changes.push({ path: `${folder}/ai/index.txt`, content: indexContent });
   changes.push({ path: `${folder}/meta.json`, content: JSON.stringify(meta, null, 2) });
   changes.push({ path: "manifest.json", content: JSON.stringify(newManifest, null, 2) });
+
+  for (const sf of sectionFiles) {
+    changes.push({ path: sf.path, content: sf.content });
+  }
+  for (const ob of obsoleteSections) {
+    changes.push({ path: ob, content: null });
+  }
   
-  showDeployOverlay("Pushing to GitHub...", "Saving your code to the repository.");
+  showDeployOverlay("Pushing to GitHub...", "Saving code and rebuilding AI index.");
   
   try {
-    await commitFiles(changes, `Update ${id}: ${changed.map(c => c.path).join(", ")}`);
+    await commitFiles(changes, `Update ${id}: rebuild sections`);
     S.session.markSaved();
+    S.project.aiSections = newSections;
     await startDeployProcess(id);
   } catch (e) {
     hide($("deploy-overlay"));
@@ -674,8 +753,6 @@ $("btn-add-file").onclick = () => {
   if (!name) return;
   
   const lower = name.toLowerCase();
-  
-  // FIX: Strip any accidental folder paths the user might have typed
   let baseName = name;
   if (baseName.includes("/")) baseName = baseName.split("/").pop();
   

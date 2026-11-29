@@ -26,7 +26,7 @@
     },
     {
       "path": "manifest.json",
-      "type": "json"
+      "type": "text"
     },
     {
       "path": "ai-instructions.txt",
@@ -40,5 +40,6 @@
       "path": "all-original-files",
       "type": "text"
     }
-  ]
+  ],
+  "aiSections": []
 }
