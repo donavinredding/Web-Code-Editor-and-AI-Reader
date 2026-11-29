@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "id": "testing-using-other-website-code-rwdu",
+  "name": "Testing Using other website code",
+  "entry": "HTML/index.html",
+  "files": [
+    {
+      "path": "HTML/index.html",
+      "type": "html"
+    },
+    {
+      "path": "CSS/style.css",
+      "type": "css"
+    },
+    {
+      "path": "JS/app.js",
+      "type": "js"
+    }
+  ],
+  "aiSections": []
+}

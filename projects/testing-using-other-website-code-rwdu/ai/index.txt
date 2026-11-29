@@ -1,0 +1,10 @@
+AI-SECTION-INDEX v1
+project: Testing Using other website code
+id: testing-using-other-website-code-rwdu
+entry: HTML/index.html
+source_bundle: https://donavinredding.github.io/Web-Code-Editor-and-AI-Reader/projects/testing-using-other-website-code-rwdu/source.txt
+total_files: 3
+total_sections: 0
+
+To modify a section, read its specific .txt file, then reply with a `patch` block targeting the original file path.
+Always adhere to the specific section rules listed below.

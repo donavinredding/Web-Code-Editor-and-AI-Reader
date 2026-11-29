@@ -1,0 +1,3 @@
+/* [SECTION: RESET] | Summary: Base body styles and resets */
+body { font-family: system-ui; background: #111; color: #eee; padding: 2rem; }
+/* [/SECTION: RESET] */

@@ -1,0 +1,43 @@
+AI-CODE-BUNDLE v1
+project: Testing Using other website code
+id: testing-using-other-website-code-rwdu
+entry: HTML/index.html
+files: 3
+
+===== FILE: CSS/style.css =====
+/* [SECTION: RESET] | Summary: Base body styles and resets */
+body { font-family: system-ui; background: #111; color: #eee; padding: 2rem; }
+/* [/SECTION: RESET] */
+
+===== FILE: HTML/index.html =====
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../CSS/style.css">
+</head>
+<body>
+<!-- [SECTION: HEADER] | Summary: Main page header and title -->
+<h1>Testing Using other website code</h1>
+<!-- [/SECTION: HEADER] -->
+
+<!-- [SECTION: APP-MOUNT] | Summary: Mount point for the application -->
+<div id="app"></div>
+<!-- [/SECTION: APP-MOUNT] -->
+
+<script src="../JS/app.js"></script>
+</body>
+</html>
+
+===== FILE: JS/app.js =====
+/* [SECTION: INIT] | Summary: Application initialization logic */
+console.log("Testing Using other website code ready");
+
+function init() {
+  // Setup logic here
+}
+
+init();
+/* [/SECTION: INIT] */
+
+===== END =====
